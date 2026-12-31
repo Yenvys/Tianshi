@@ -34,6 +34,9 @@ func Open(db *store.DB, names func() (map[string]string, error)) (b Book, err er
 }
 
 func (b Book) Name(jid string) string {
+	if who, ok := strings.CutPrefix(jid, store.Story); ok {
+		return "Status " + b.Name(who)
+	}
 	if n := b.Names[jid]; n != "" {
 		return strings.Join(strings.Fields(Clean(n)), " ")
 	}

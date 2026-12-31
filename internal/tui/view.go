@@ -305,10 +305,7 @@ func (m *model) cursor() *tea.Cursor {
 
 func (m *model) viewList(w int) []string {
 	out := make([]string, m.h-1)
-	title := "Chat"
-	if m.archive {
-		title = "Arsip"
-	}
+	title := map[string]string{"": "Chat", rowArsip: "Arsip", rowStatus: "Status"}[m.folder]
 	if len(out) > 0 {
 		out[0] = " " + bold.Render(title)
 	}

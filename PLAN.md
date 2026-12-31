@@ -2,7 +2,7 @@
 
 Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
 
-Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, dan notifikasi sudah selesai.
+Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, notifikasi, serta lihat status dan status teks sudah selesai.
 
 ## 1. Tujuan
 
@@ -95,7 +95,7 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 - **Dua identitas.** Satu orang bisa muncul sebagai nomor telepon dan sebagai LID. JID disamakan di `internal/wa` sebelum disimpan, supaya chat tidak terbelah dua. Bentuk bakunya nomor telepon. LID yang nomornya baru diketahui belakangan digabung lewat `MergeJID`.
 - **Pesan yang ditarik** dikosongkan isinya, **pesan sementara** dihapus saat kedaluwarsa, **pesan yang diedit** menimpa versi lama. Selain itu riwayat disimpan selamanya.
 - **Pesan sekali lihat** hanya jadi penanda, medianya tidak disimpan.
-- **Status** disimpan sementara maksimal 24 jam, tidak masuk riwayat dan pencarian. Skemanya dibuat di M5.
+- **Status** disimpan sementara maksimal 24 jam, tidak masuk riwayat dan pencarian. Tiap orang punya "chat" sendiri dengan JID berawalan `status:`, jadi memakai tabel dan kode yang sama dengan chat biasa.
 
 ## 5. Perintah CLI
 
@@ -214,8 +214,8 @@ Urutan disesuaikan kebutuhan:
 - [x] Menu klik kanan lengkap: Info pesan, Balas, Salin, Edit, React, Teruskan, Sematkan, Bintang, Hapus. Perubahan dari HP juga diikuti.
 - [x] Media di chat: klik untuk membuka foto, stiker, video, dan suara langsung di terminal. Dokumen dan media lain bisa disimpan ke Downloads.
 - [x] Notifikasi Windows saat jendela whatsli tidak dilihat.
-- Halaman status di TUI: lihat, lalu bikin status teks, lalu foto/video.
-- Kirim media, detail grup.
+- [x] Halaman status di TUI: lihat status orang, dan pasang status teks.
+- Kirim media, termasuk foto/video untuk status. Detail grup.
 - Desain sendiri, menggantikan warna bawaan terminal.
 
 ## 9. Risiko
@@ -238,7 +238,9 @@ Urutan disesuaikan kebutuhan:
 | Nomor untuk tes | Nomor cadangan sampai M4 stabil |
 | Riwayat saat login pertama | Terbaru saja, bukan full sync |
 | Chat yang disimpan | Pribadi dan grup. Channel dibuang |
-| Centang biru saat chat dibuka | Ya, bisa dimatikan di `config.json` dengan `{"centang_biru": false}`. Berlaku juga untuk "sudah dilihat" di status |
+| Centang biru saat chat dibuka | Ya, bisa dimatikan di `config.json` dengan `{"centang_biru": false}` |
+| Orang tahu statusnya dilihat | Ya, bisa diganti dari halaman status. Disimpan sebagai `lihat_status` di `config.json`, terpisah dari centang biru. Kalau belum pernah diganti, ikut centang biru |
+| Yang bisa melihat status kita | Ikut setelan privasi status di HP |
 | Tombol kirim | `Enter` kirim, `Shift+Enter` baris baru |
 | Mouse di TUI | Dipakai, termasuk menu klik kanan seperti WhatsApp |
 | Warna | Ikut tema terminal dulu, desain sendiri menyusul |

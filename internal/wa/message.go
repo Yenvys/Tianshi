@@ -15,7 +15,7 @@ import (
 	"whatsli/internal/store"
 )
 
-// wanted: hanya chat pribadi dan grup. Status (M5) dan channel dilewati.
+// wanted: hanya chat pribadi dan grup. Status diurus terpisah, channel dilewati.
 func wanted(chat types.JID) bool {
 	switch chat.Server {
 	case types.DefaultUserServer, types.LegacyUserServer, types.HiddenUserServer, types.GroupServer:
@@ -47,10 +47,21 @@ func (c *Client) base(info types.MessageInfo, kind string) store.Message {
 		Chat: c.canon(info.Chat), Sender: c.canon(sender), ID: info.ID,
 		FromMe: info.IsFromMe, TS: info.Timestamp.Unix(), Kind: kind,
 	}
+	if info.Chat == types.StatusBroadcastJID {
+		m.Chat, m.ExpiresTS = store.Story+m.Sender, m.TS+24*60*60
+	}
 	if addr := info.Chat.ToNonAD().String() + " " + info.Sender.ToNonAD().String(); addr != m.Chat+" "+m.Sender {
 		m.Addr = addr
 	}
 	return m
+}
+
+// address menerjemahkan chat ke alamat tujuan. ParseJID saja akan membaca chat status sebagai nomor biasa.
+func address(chat string) (types.JID, error) {
+	if strings.HasPrefix(chat, store.Story) {
+		return types.StatusBroadcastJID, nil
+	}
+	return types.ParseJID(chat)
 }
 
 // origin mengembalikan alamat chat dan pengirim seperti yang dikenal server.
@@ -75,13 +86,17 @@ func quote(m store.Message) *waE2E.ContextInfo {
 }
 
 func (c *Client) ingest(e *events.Message) error {
-	if !wanted(e.Info.Chat) {
+	story := e.Info.Chat == types.StatusBroadcastJID
+	if !story && !wanted(e.Info.Chat) {
 		return nil
 	}
 	if err := c.DB.PurgeExpired(); err != nil {
 		return err
 	}
 	pm := e.Message.GetProtocolMessage()
+	if story && (e.Message.GetReactionMessage() != nil || e.Message.GetPinInChatMessage() != nil) {
+		return nil
+	}
 	if r := e.Message.GetReactionMessage(); r.GetKey().GetID() != "" {
 		who := c.base(e.Info, "")
 		return c.DB.React(who.Chat, store.Reaction{ID: r.GetKey().GetID(), Sender: who.Sender, Emoji: r.GetText(), TS: r.GetSenderTimestampMS()})
@@ -102,7 +117,7 @@ func (c *Client) ingest(e *events.Message) error {
 			return err
 		}
 		// Pesan lama yang baru sampai setelah lama terputus cukup kelihatan dari jumlahnya.
-		if !m.FromMe && time.Since(e.Info.Timestamp) < time.Minute && !c.muted(context.Background(), e.Info.Chat) {
+		if !story && !m.FromMe && time.Since(e.Info.Timestamp) < time.Minute && !c.muted(context.Background(), e.Info.Chat) {
 			c.Incoming(m)
 		}
 		return nil
@@ -110,6 +125,9 @@ func (c *Client) ingest(e *events.Message) error {
 	who, id := c.base(e.Info, ""), pm.GetKey().GetID()
 	switch pm.GetType() {
 	case waE2E.ProtocolMessage_REVOKE:
+		if story { // chat-nya milik pengirimnya sendiri, jadi orang lain tidak bisa menghapusnya
+			return c.DB.Delete(who.Chat, id)
+		}
 		author := who.Sender
 		if e.Info.Edit == types.EditAttributeAdminRevoke {
 			jid, err := types.ParseJID(pm.GetKey().GetParticipant())
@@ -139,7 +157,7 @@ func (c *Client) convert(e *events.Message) (store.Message, bool) {
 	}
 	m := c.base(e.Info, kind)
 	m.Text, m.QuotedID = text, ctx.GetStanzaID()
-	if secs := ctx.GetExpiration(); secs > 0 {
+	if secs := ctx.GetExpiration(); secs > 0 && m.ExpiresTS == 0 {
 		m.ExpiresTS = m.TS + int64(secs)
 	}
 	if web := e.SourceWebMsg; web.GetEphemeralDuration() > 0 {

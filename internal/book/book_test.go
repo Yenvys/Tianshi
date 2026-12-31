@@ -41,6 +41,13 @@ func TestResolve(t *testing.T) {
 }
 
 // Isi pesan ditulis orang lain, jadi tidak boleh bisa mengendalikan terminal.
+func TestNamaStatus(t *testing.T) {
+	b := Book{Names: map[string]string{"62811@s.whatsapp.net": "Budi"}}
+	if got := b.Name(store.Story + "62811@s.whatsapp.net"); got != "Status Budi" {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestClean(t *testing.T) {
 	if got := Clean("a\x1b[2J\x07b\u202ec\u009bd\r\ne\t👨‍👩‍👧"); got != "a[2Jbcd\ne\t👨‍👩‍👧" {
 		t.Fatalf("%q", got)

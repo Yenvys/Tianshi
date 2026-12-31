@@ -39,7 +39,10 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 				_, err := c.Send(ctx, chat, text, replyTo)
 				return err
 			},
-			MarkRead: func(chat string) error { return c.MarkRead(ctx, chat, cfg.ReadReceipts) },
+			MarkRead: func(chat string, notify bool) error { return c.MarkRead(ctx, chat, notify) },
+			Receipts: cfg.ReadReceipts,
+			Seen:     *cfg.StatusSeen,
+			SetSeen:  func(on bool) error { return app.SaveStatusSeen(dir, on) },
 			Online:   c.Online,
 			Me:       c.Number() + "@s.whatsapp.net",
 			React:    func(chat, id, emoji string) error { return c.React(ctx, chat, id, emoji) },

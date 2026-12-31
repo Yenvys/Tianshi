@@ -19,7 +19,7 @@ var errGone = errors.New("pesannya sudah tidak ada")
 
 // target mengambil pesan yang mau diapa-apakan, dan memastikan koneksinya siap.
 func (c *Client) target(chat, id string) (to types.JID, m store.Message, err error) {
-	if to, err = types.ParseJID(chat); err != nil {
+	if to, err = address(chat); err != nil {
 		return to, m, err
 	}
 	m, ok, err := c.DB.Get(chat, id)
@@ -128,6 +128,9 @@ func (c *Client) Delete(ctx context.Context, chat, id string, everyone bool) err
 	}
 	if _, err := c.wm.SendMessage(ctx, to, c.wm.BuildRevoke(to, types.EmptyJID, id)); err != nil {
 		return fmt.Errorf("gagal menghapus: %w", err)
+	}
+	if to == types.StatusBroadcastJID {
+		return c.DB.Delete(chat, id)
 	}
 	return c.DB.Revoke(chat, m.Sender, id)
 }

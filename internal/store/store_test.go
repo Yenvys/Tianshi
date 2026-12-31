@@ -351,3 +351,44 @@ func TestBintangSematDanHapus(t *testing.T) {
 		t.Fatal("pesan yang dihapus masih bisa dicari")
 	}
 }
+
+// Status disimpan sebagai "chat" sendiri per orang, tapi tidak boleh bocor ke daftar chat, pencarian, dan hitungan riwayat.
+func TestStatusTerpisah(t *testing.T) {
+	db := temp(t)
+	now := time.Now().Unix()
+	story := func(who, id string, ts int64) Message {
+		return Message{Chat: Story + who, Sender: who, ID: id, TS: ts, Kind: "text", Text: "liburan", ExpiresTS: ts + 86400}
+	}
+	must(t, db.Save(msg("A", "chat biasa")))
+	must(t, db.Save(story("lama@x", "L", now-90000)))
+	must(t, db.Save(story(budi, "S0", now-90000)))
+	must(t, db.Save(story(budi, "S1", now-60)))
+	must(t, db.Save(story(budi, "S2", now-50)))
+	must(t, db.Save(story("ani@x", "S3", now-10)))
+
+	chats, err := db.Chats()
+	must(t, err)
+	if len(chats) != 1 || chats[0].JID != budi {
+		t.Fatalf("Chats = %+v", chats)
+	}
+	if ms, err := db.Search("liburan", "", 10); len(ms) != 0 || err != nil {
+		t.Fatalf("status ikut ketemu di pencarian: %+v %v", ms, err)
+	}
+	if n, err := db.CountMessages(); n != 1 || err != nil {
+		t.Fatalf("CountMessages = %d %v, mau 1", n, err)
+	}
+	stories, err := db.Stories()
+	must(t, err)
+	// Yang kedaluwarsa tidak dihitung walau belum sempat dihapus.
+	if len(stories) != 2 || stories[0].JID != Story+"ani@x" || stories[1].JID != Story+budi || stories[1].Unread != 2 || stories[1].LastTS != now-50 {
+		t.Fatalf("Stories = %+v", stories)
+	}
+	must(t, db.MarkRead(Story+budi))
+	if stories, err = db.Stories(); err != nil || stories[1].Unread != 0 {
+		t.Fatalf("setelah dilihat = %+v %v", stories, err)
+	}
+	must(t, db.PurgeExpired())
+	if n := count(t, db, `SELECT count(*) FROM chats WHERE jid = ?`, Story+"lama@x"); n != 0 {
+		t.Fatal("jejak orang yang statusnya sudah habis masih tersimpan")
+	}
+}

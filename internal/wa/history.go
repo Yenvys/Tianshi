@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -289,12 +290,13 @@ func (c *Client) mergeLIDs() error {
 		return err
 	}
 	for _, lid := range lids {
-		jid, err := types.ParseJID(lid)
+		who := strings.TrimPrefix(lid, store.Story)
+		jid, err := types.ParseJID(who)
 		if err != nil {
 			continue
 		}
-		if pn := c.canon(jid); pn != lid {
-			if err := c.DB.MergeJID(lid, pn); err != nil {
+		if pn := c.canon(jid); pn != who {
+			if err := c.DB.MergeJID(lid, strings.TrimSuffix(lid, who)+pn); err != nil {
 				return err
 			}
 		}

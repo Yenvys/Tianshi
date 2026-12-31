@@ -19,8 +19,18 @@ const (
 
 // Chats mengurutkan yang disematkan lalu yang terbaru di atas, dan yang diarsipkan di bawah.
 func (db *DB) Chats() ([]Chat, error) {
-	rows, err := db.Query(`SELECT jid, name, last_ts, unread, pinned, archived, muted_until, ephemeral_secs
-		FROM chats WHERE last_ts > 0 ORDER BY archived, pinned DESC, last_ts DESC`)
+	return db.chats(`SELECT jid, name, last_ts, unread, pinned, archived, muted_until, ephemeral_secs
+		FROM chats WHERE last_ts > 0 AND jid NOT LIKE 'status:%' ORDER BY archived, pinned DESC, last_ts DESC`)
+}
+
+// Stories mengembalikan orang yang statusnya masih ada, yang terbaru di atas. Unread adalah jumlah yang belum dilihat.
+func (db *DB) Stories() ([]Chat, error) {
+	return db.chats(`SELECT jid, name, max(ts), min(unread, sum(from_me = 0)), 0, 0, 0, 0
+		FROM chats JOIN messages ON chat_jid = jid WHERE jid LIKE 'status:%' AND expires_ts > ? GROUP BY jid ORDER BY max(ts) DESC`, time.Now().Unix())
+}
+
+func (db *DB) chats(q string, args ...any) ([]Chat, error) {
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +56,7 @@ func (db *DB) EphemeralSecs(chat string) (secs int64, known bool, err error) {
 }
 
 func (db *DB) CountMessages() (n int, err error) {
-	err = db.QueryRow(`SELECT count(*) FROM messages`).Scan(&n)
+	err = db.QueryRow(`SELECT count(*) FROM messages WHERE chat_jid NOT LIKE 'status:%'`).Scan(&n)
 	return n, err
 }
 
@@ -66,7 +76,7 @@ func (db *DB) Search(words, chat string, n int) ([]Message, error) {
 	for _, w := range strings.Fields(words) {
 		q = append(q, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`) // dikutip supaya bukan sintaks FTS
 	}
-	return db.messages(`rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND ? IN ('', chat_jid)`, n, strings.Join(q, " "), chat)
+	return db.messages(`rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND ? IN ('', chat_jid) AND chat_jid NOT LIKE 'status:%'`, n, strings.Join(q, " "), chat)
 }
 
 func (db *DB) messages(where string, n int, args ...any) ([]Message, error) {

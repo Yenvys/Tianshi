@@ -18,12 +18,13 @@ const budi, ani, grup, gw = "62811@s.whatsapp.net", "62822@s.whatsapp.net", "1@g
 
 type fake struct {
 	*model
-	t    *testing.T
-	sent []string
-	read []string
-	did  []string
-	raw  []string // yang ditulis langsung ke terminal
-	err  error
+	t     *testing.T
+	sent  []string
+	read  []string
+	quiet []string // dibaca tanpa memberi tahu pengirimnya
+	did   []string
+	raw   []string // yang ditulis langsung ke terminal
+	err   error
 }
 
 func start(t *testing.T, w, h int) *fake {
@@ -59,7 +60,16 @@ func start(t *testing.T, w, h int) *fake {
 			f.sent = append(f.sent, chat+"|"+text+"|"+reply)
 			return f.err
 		},
-		MarkRead: func(chat string) error { f.read = append(f.read, chat); return db.MarkRead(chat) },
+		MarkRead: func(chat string, notify bool) error {
+			if !notify {
+				f.quiet = append(f.quiet, chat)
+			}
+			f.read = append(f.read, chat)
+			return db.MarkRead(chat)
+		},
+		Receipts: true,
+		Seen:     true,
+		SetSeen:  func(on bool) error { f.did = append(f.did, fmt.Sprint("seen ", on)); return f.err },
 		Online:   func() bool { return true },
 		Me:       gw,
 		React: func(chat, id, emoji string) error {
@@ -234,7 +244,14 @@ func TestScroll(t *testing.T) {
 	before := f.screen()
 	f.DB.Save(store.Message{Chat: budi, Sender: budi, ID: "X", TS: time.Now().Unix(), Kind: "text", Text: "baru\ndua baris"})
 	f.do(reloadMsg{})
-	if cut := func(s string) string { return strings.Join(strings.Split(s, "\n")[3:15], "\n")[40:] }; cut(before) != cut(f.screen()) {
+	pane := func(s string) (out string) { // sisi kanan saja, urutan daftar chat memang berubah
+		for _, l := range strings.Split(s, "\n")[1:15] {
+			_, right, _ := strings.Cut(l, "│")
+			out += right + "\n"
+		}
+		return out
+	}
+	if pane(before) != pane(f.screen()) {
 		t.Fatalf("posisi bergeser\n%s\n---\n%s", before, f.screen())
 	}
 	f.keys("G")

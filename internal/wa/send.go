@@ -21,6 +21,12 @@ func (c *Client) Send(ctx context.Context, chat, text, replyTo string) (string, 
 	if text == "" {
 		return "", errors.New("pesannya kosong")
 	}
+	if chat == store.Story+c.canon(c.wm.Store.GetJID()) {
+		if !c.wm.WaitForConnection(30 * time.Second) {
+			return "", errOffline
+		}
+		return c.post(ctx, types.StatusBroadcastJID, chat, storyText(text)) // yang bisa melihat ikut setelan privasi status di HP
+	}
 	to, secs, err := c.recipient(ctx, chat)
 	if err != nil {
 		return "", err
@@ -45,14 +51,22 @@ func (c *Client) Send(ctx context.Context, chat, text, replyTo string) (string, 
 	return c.post(ctx, to, chat, msg)
 }
 
+var errOffline = errors.New("tidak bisa tersambung ke WhatsApp")
+
+// storyText membuat status teks putih di atas hijau tua, seperti yang akan tampil di HP.
+func storyText(text string) *waE2E.Message {
+	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, TextArgb: proto.Uint32(0xffffffff),
+		BackgroundArgb: proto.Uint32(0xff1f5c4d), Font: waE2E.ExtendedTextMessage_SYSTEM.Enum()}}
+}
+
 // recipient memeriksa tujuan dan menunggu koneksi. secs adalah timer pesan sementara di chat itu.
 func (c *Client) recipient(ctx context.Context, chat string) (to types.JID, secs int64, err error) {
-	to, err = types.ParseJID(chat)
+	to, err = address(chat)
 	if err != nil || !wanted(to) {
 		return to, 0, fmt.Errorf("tujuan tidak valid: %q", chat)
 	}
 	if !c.wm.WaitForConnection(30 * time.Second) {
-		return to, 0, errors.New("tidak bisa tersambung ke WhatsApp")
+		return to, 0, errOffline
 	}
 	secs, known, err := c.DB.EphemeralSecs(chat)
 	if err != nil {
@@ -75,7 +89,7 @@ func (c *Client) post(ctx context.Context, to types.JID, chat string, msg *waE2E
 	now := time.Now()
 	m, _ := c.convert(&events.Message{Message: msg, Info: types.MessageInfo{
 		MessageSource: types.MessageSource{Chat: to, Sender: c.wm.Store.GetJID(), IsFromMe: true}, ID: c.wm.GenerateMessageID(), Timestamp: now}})
-	m.Chat, m.Addr, m.Status = chat, "", store.StatusPending
+	m.Chat, m.Status = chat, store.StatusPending
 	if err := c.DB.Save(m); err != nil {
 		return "", err
 	}

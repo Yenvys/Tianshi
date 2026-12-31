@@ -268,6 +268,8 @@ func (c *Client) handle(evt any) bool {
 	case *events.Receipt:
 		read := e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypeReadSelf || e.Type == types.ReceiptTypePlayed
 		switch {
+		case e.IsFromMe && read && e.Chat == types.StatusBroadcastJID:
+			err = c.DB.MarkRead(store.Story + c.canon(e.MessageSender))
 		case e.IsFromMe && read:
 			err = c.DB.MarkRead(c.canon(e.Chat))
 		case e.IsFromMe || e.Chat.Server == types.GroupServer: // shortcut: status di grup berhenti di "terkirim", butuh hitungan per anggota

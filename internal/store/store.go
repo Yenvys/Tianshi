@@ -30,6 +30,9 @@ var upgrades = map[int]string{
 
 type DB struct{ *sql.DB }
 
+// Story di depan JID adalah "chat" berisi status orang itu. Hilang setelah 24 jam, dan tidak ikut di daftar chat dan pencarian.
+const Story = "status:"
+
 type Chat struct {
 	JID           string
 	Name          string
@@ -274,7 +277,10 @@ func (db *DB) PurgeExpired() error {
 			(SELECT chat_jid, id FROM messages WHERE expires_ts > 0 AND expires_ts <= ?)`, now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM messages WHERE expires_ts > 0 AND expires_ts <= ?`, now)
+		if _, err := tx.Exec(`DELETE FROM messages WHERE expires_ts > 0 AND expires_ts <= ?`, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM chats WHERE jid LIKE 'status:%' AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_jid = jid)`)
 		return err
 	})
 }

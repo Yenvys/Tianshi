@@ -27,6 +27,7 @@ const (
 	page      = 100 // pesan yang ada di memori
 	maxHits   = 200
 	maxText   = 65536
+	maxStory  = 700
 	idleAfter = 5 * time.Second
 
 	// Batas dari WhatsApp. Lewat dari ini perubahannya diabaikan oleh penerima.
@@ -34,14 +35,20 @@ const (
 	revokeWindow = 60 * time.Hour
 	rowArsip     = "arsip" // baris daftar yang bukan chat
 	rowBack      = "kembali"
+	rowStatus    = "status"
+	rowSeen      = "lihat"
 )
 
 type Backend struct {
 	DB       *store.DB
 	Names    func() (map[string]string, error)
 	Send     func(chat, text, replyTo string) error
-	MarkRead func(chat string) error
+	MarkRead func(chat string, notify bool) error // notify: orangnya diberi tahu
 	Online   func() bool
+
+	Receipts bool                // orang tahu kalau pesannya kita baca
+	Seen     bool                // orang tahu kalau statusnya kita lihat
+	SetSeen  func(on bool) error // menyimpan pilihan Seen
 
 	Me      string // JID kita sendiri
 	React   func(chat, id, emoji string) error
@@ -118,7 +125,8 @@ type model struct {
 	rows    []row
 	cur     string // baris yang ditunjuk
 	listTop int
-	archive bool // yang tampil isi arsip
+	folder  string       // halaman yang tampil di daftar: rowArsip, rowStatus, atau kosong untuk daftar chat
+	stories []store.Chat // orang yang punya status
 
 	chat    string
 	msgs    []store.Message
@@ -163,7 +171,7 @@ func newModel(b Backend) (*model, error) {
 		return nil, err
 	}
 	for _, r := range m.rows {
-		if m.cur = r.id; r.id != rowArsip {
+		if m.cur = r.id; r.id != rowArsip && r.id != rowStatus {
 			break
 		}
 	}
@@ -265,6 +273,9 @@ func (m *model) refresh() (err error) {
 	if m.book, err = book.Open(m.DB, m.Names); err != nil {
 		return err
 	}
+	if m.stories, err = m.DB.Stories(); err != nil {
+		return err
+	}
 	m.buildRows()
 	return nil
 }
@@ -278,14 +289,37 @@ func (m *model) buildRows() {
 			unread, any = unread+c.Unread, true
 		}
 	}
-	m.archive = m.archive && any
-	if m.archive {
+	if m.folder == rowArsip && !any {
+		m.folder = ""
+	}
+	if m.folder != "" {
 		m.rows = append(m.rows, row{id: rowBack, name: "← Kembali"})
-	} else if any {
-		m.rows = append(m.rows, row{id: rowArsip, name: "Arsip", unread: unread})
+	} else {
+		unseen := 0
+		for _, c := range m.stories {
+			unseen += c.Unread
+		}
+		m.rows = append(m.rows, row{id: rowStatus, name: "Status", unread: unseen})
+		if any {
+			m.rows = append(m.rows, row{id: rowArsip, name: "Arsip", unread: unread})
+		}
+	}
+	if m.folder == rowStatus {
+		seen := "ketahuan"
+		if !m.Seen {
+			seen = "diam-diam"
+		}
+		m.rows = append(m.rows, row{id: rowSeen, name: "Kalau gw lihat: " + seen}, row{id: store.Story + m.Me, name: "Status gw"})
+		for _, c := range m.stories {
+			if c.JID == store.Story+m.Me {
+				m.rows[2].when = short(c.LastTS)
+			} else {
+				m.rows = append(m.rows, row{id: c.JID, name: m.book.Name(strings.TrimPrefix(c.JID, store.Story)), when: short(c.LastTS), unread: c.Unread})
+			}
+		}
 	}
 	for _, c := range m.book.Chats {
-		if c.Archived == m.archive {
+		if m.folder != rowStatus && c.Archived == (m.folder == rowArsip) {
 			m.rows = append(m.rows, row{c.JID, m.book.Name(c.JID), short(c.LastTS), c.Unread, c.Pinned})
 		}
 	}
@@ -334,19 +368,27 @@ func (m *model) mark() tea.Cmd {
 		return nil
 	}
 	m.marking = true
-	chat := m.chat
-	return func() tea.Msg { return markedMsg{m.MarkRead(chat)} }
+	chat, notify := m.chat, m.Receipts
+	if m.isStory() {
+		notify = m.Seen
+	}
+	return func() tea.Msg { return markedMsg{m.MarkRead(chat, notify)} }
 }
 
 // unread adalah jumlah pesan yang belum dibaca di chat yang terbuka.
 func (m *model) unread() int {
-	for _, c := range m.book.Chats {
-		if c.JID == m.chat {
-			return c.Unread
+	for _, list := range [][]store.Chat{m.book.Chats, m.stories} {
+		for _, c := range list {
+			if c.JID == m.chat {
+				return c.Unread
+			}
 		}
 	}
 	return 0
 }
+
+// isStory: yang terbuka adalah status seseorang, bukan chat.
+func (m *model) isStory() bool { return strings.HasPrefix(m.chat, store.Story) }
 
 // --- daftar chat
 
@@ -366,12 +408,26 @@ func follow(top, at, height, n int) int {
 	return max(0, min(top, n-height))
 }
 
-func (m *model) setArchive(on bool) {
-	back := rowArsip
-	if on {
-		back = rowBack
+// setFolder membuka satu halaman daftar. Kosong berarti kembali ke daftar chat.
+func (m *model) setFolder(name string) {
+	at := m.folder
+	if name != "" {
+		at = rowBack
 	}
-	m.archive, m.cur, m.listTop = on, back, 0
+	m.folder, m.cur, m.listTop = name, at, 0
+	m.buildRows()
+}
+
+func (m *model) toggleSeen() {
+	if err := m.SetSeen(!m.Seen); err != nil {
+		m.fail(err)
+		return
+	}
+	m.Seen = !m.Seen
+	m.notice = "Orang tidak tahu kalau statusnya dilihat"
+	if m.Seen {
+		m.notice = "Orang tahu kalau statusnya dilihat"
+	}
 	m.buildRows()
 }
 
@@ -379,10 +435,19 @@ func (m *model) enter() {
 	switch m.cur {
 	case "":
 	case rowArsip:
-		m.setArchive(true)
+		m.setFolder(rowArsip)
 		m.move(1)
+	case rowStatus:
+		if m.forward.ID != "" {
+			m.notice = "Pesan tidak bisa diteruskan ke status"
+			return
+		}
+		m.setFolder(rowStatus)
+		m.move(3) // orang pertama
+	case rowSeen:
+		m.toggleSeen()
 	case rowBack:
-		m.setArchive(false)
+		m.setFolder("")
 	default:
 		if m.forward.ID != "" {
 			m.confirmForward(m.cur)
@@ -405,6 +470,12 @@ func (m *model) open(chat string) {
 		m.drafts[m.chat] = m.input.Value()
 	}
 	m.chat, m.msgs, m.lines, m.sel, m.reply = chat, nil, nil, "", store.Message{}
+	m.input.Placeholder = "ketik pesan..."
+	if chat == store.Story+m.Me {
+		m.input.Placeholder = "tulis status..."
+	} else if m.isStory() {
+		m.input.Placeholder = readOnly
+	}
 	m.setInput(m.drafts[chat])
 	m.bottom()
 }
@@ -500,8 +571,14 @@ func (m *model) selected() (store.Message, bool) {
 
 // --- menulis
 
+const readOnly = "status orang cuma bisa dilihat"
+
 func (m *model) startWriting() {
 	if m.chat == "" {
+		return
+	}
+	if m.isStory() && m.chat != store.Story+m.Me {
+		m.notice = readOnly
 		return
 	}
 	m.stopSearch()
@@ -550,8 +627,12 @@ func (m *model) submit() tea.Cmd {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	if len([]rune(text)) > maxText {
-		m.notice = fmt.Sprintf("Pesannya terlalu panjang, maksimal %d karakter", maxText)
+	limit := maxText
+	if m.isStory() {
+		limit = maxStory
+	}
+	if len([]rune(text)) > limit {
+		m.notice = fmt.Sprintf("Terlalu panjang, maksimal %d karakter", limit)
 		return nil
 	}
 	if old := m.editing; old.ID != "" {
@@ -561,6 +642,14 @@ func (m *model) submit() tea.Cmd {
 		}
 		return m.perform(text, func() error { return m.Edit(old.Chat, old.ID, text) })
 	}
+	if m.isStory() { // yang melihat jauh lebih banyak daripada satu chat, jadi tanya dulu
+		m.show(m.paneX()+2, m.bodyH()-3, 0, item{"Pasang, kelihatan ke kontak", func() tea.Cmd { return m.post(text) }}, item{label: "Batal"})
+		return nil
+	}
+	return m.post(text)
+}
+
+func (m *model) post(text string) tea.Cmd {
 	m.outbox = append(m.outbox, sentMsg{chat: m.chat, text: text, reply: m.reply})
 	m.reply = store.Message{}
 	m.setInput("")
@@ -664,10 +753,14 @@ func (m *model) search() {
 
 // jump membuka chat tepat di pesan hasil pencarian.
 func (m *model) jump(to store.Message) {
+	folder := ""
 	for _, c := range m.book.Chats {
-		if c.JID == to.Chat && c.Archived != m.archive {
-			m.setArchive(c.Archived)
+		if c.JID == to.Chat && c.Archived {
+			folder = rowArsip
 		}
+	}
+	if folder != m.folder {
+		m.setFolder(folder)
 	}
 	m.cur = to.Chat
 	m.reveal()
@@ -761,8 +854,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		case "esc":
 			if m.forward.ID != "" {
 				m.forward, m.focus = store.Message{}, onChat
-			} else if m.archive {
-				m.setArchive(false)
+			} else if m.folder != "" {
+				m.setFolder("")
 			}
 		case "pgup":
 			m.move(2 - m.h)
@@ -893,6 +986,17 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 		}
 		out = append(out, item{label, func() tea.Cmd { return m.toggle(msg) }})
 	}
+	save := item{"Simpan ke Downloads", func() tea.Cmd { return m.save(msg) }}
+	forAll := item{"Hapus untuk semua orang", act(func() error { return m.Delete(chat, id, true) })}
+	if m.isStory() {
+		if out = append(out, info, copyIt); opens(msg.Kind) {
+			out = append(out, save)
+		}
+		if msg.FromMe {
+			out = append(out, item{"Hapus", sub(1, forAll, cancel)})
+		}
+		return out
+	}
 	out = append(out, info, item{"Balas", func() tea.Cmd {
 		m.stopEdit()
 		m.reply = msg
@@ -901,7 +1005,7 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 		return nil
 	}}, copyIt)
 	if opens(msg.Kind) || msg.Kind == "doc" {
-		out = append(out, item{"Simpan ke Downloads", func() tea.Cmd { return m.save(msg) }})
+		out = append(out, save)
 	}
 	if msg.FromMe && msg.Kind == "text" && age < editWindow {
 		out = append(out, item{"Edit", func() tea.Cmd { m.startEdit(msg); return nil }})
@@ -917,6 +1021,9 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 	out = append(out, item{"React", sub(0, emojis...)}, item{"Teruskan", func() tea.Cmd {
 		m.stopEdit()
 		m.input.Blur()
+		if m.folder == rowStatus {
+			m.setFolder("")
+		}
 		m.forward, m.focus = msg, onList
 		return nil
 	}})
@@ -942,7 +1049,7 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 
 	remove := []item{forMe, cancel}
 	if msg.FromMe && age < revokeWindow {
-		remove = slices.Insert(remove, 0, item{"Hapus untuk semua orang", act(func() error { return m.Delete(chat, id, true) })})
+		remove = slices.Insert(remove, 0, forAll)
 	}
 	return append(out, item{"Hapus", sub(len(remove)-1, remove...)}) // yang tersorot Batal
 }

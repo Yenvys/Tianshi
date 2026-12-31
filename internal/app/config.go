@@ -11,11 +11,18 @@ import (
 
 // Config dibaca dari config.json di folder data. Kalau filenya tidak ada, semua memakai nilai bawaan.
 type Config struct {
-	ReadReceipts bool `json:"centang_biru"`
+	ReadReceipts bool  `json:"centang_biru"`
+	StatusSeen   *bool `json:"lihat_status"` // orang tahu kalau statusnya kita lihat. LoadConfig selalu mengisinya
 }
 
-func LoadConfig(dir string) (Config, error) {
-	cfg := Config{ReadReceipts: true}
+func LoadConfig(dir string) (cfg Config, err error) {
+	cfg.ReadReceipts = true
+	defer func() {
+		if cfg.StatusSeen == nil { // tidak ditulis, jadi ikut centang biru
+			seen := cfg.ReadReceipts
+			cfg.StatusSeen = &seen
+		}
+	}()
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
@@ -28,4 +35,22 @@ func LoadConfig(dir string) (Config, error) {
 		return cfg, fmt.Errorf("config.json: %w", err)
 	}
 	return cfg, nil
+}
+
+// SaveStatusSeen mengganti satu setelan itu saja. Filenya dibaca ulang supaya perubahan dari luar tidak tertimpa.
+func SaveStatusSeen(dir string, on bool) error {
+	cfg, err := LoadConfig(dir)
+	if err != nil {
+		return err
+	}
+	cfg.StatusSeen = &on
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path+".tmp", raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }

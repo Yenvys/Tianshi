@@ -113,7 +113,8 @@ func TestPesanLangsung(t *testing.T) {
 		"62811@s.whatsapp.net|62800@s.whatsapp.net|B|text|ya|A|0",
 		"62811@s.whatsapp.net|62811@s.whatsapp.net|C|image|foto||0",
 		"62811@s.whatsapp.net|62811@s.whatsapp.net|D|viewonce|||0",
-		"62811@s.whatsapp.net|62811@s.whatsapp.net|F|other|||0")
+		"62811@s.whatsapp.net|62811@s.whatsapp.net|F|other|||0",
+		"status:62811@s.whatsapp.net|62811@s.whatsapp.net|S|text|status||0")
 	eq(t, "media", c.rows(t, `SELECT id FROM messages WHERE media IS NOT NULL ORDER BY id`), "C", "F")
 
 	edit := &waE2E.Message{EditedMessage: &waE2E.FutureProofMessage{Message: proto_(waE2E.ProtocolMessage_MESSAGE_EDIT, "A", text("halo juga"))}}
@@ -535,4 +536,69 @@ func TestPesanYangDiberitahukan(t *testing.T) {
 	c.wm.Store.ChatSettings.PutMutedUntil(context.Background(), budiLID, time.Now().Add(-time.Hour))
 	text(budi, budi, "bisunya habis", 0)
 	eq(t, "yang diberitahukan", got, "baru", "grup", "bisunya habis")
+}
+
+func TestStatusMasuk(t *testing.T) {
+	c := client(t)
+	c.wm.Store.LIDs.PutLIDMapping(context.Background(), budiLID, budi)
+	c.Incoming = func(m store.Message) { t.Errorf("status %s diberitahukan", m.ID) }
+	all := types.StatusBroadcastJID
+	text := func(v string) *waE2E.Message { return &waE2E.Message{Conversation: &v} }
+	c.handle(live(all, budiLID, "A", text("liburan")))
+	c.handle(live(all, budiLID, "B", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: s("pantai"), ContextInfo: &waE2E.ContextInfo{Expiration: proto.Uint32(7776000)}}}))
+	c.handle(live(all, me, "C", text("dari HP gw")))
+	c.handle(live(all, me, "D", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: s("x"), Key: &waCommon.MessageKey{ID: s("A")}}}))
+	const q = `SELECT chat_jid||'|'||id||'|'||(expires_ts - ts) FROM messages ORDER BY id`
+	eq(t, "tersimpan", c.rows(t, q), "status:62811@s.whatsapp.net|A|86400", "status:62811@s.whatsapp.net|B|86400", "status:62800@s.whatsapp.net|C|86400")
+	eq(t, "reaksi", c.rows(t, `SELECT msg_id FROM reactions`))
+
+	// Tanda "sudah dilihat" harus dikirim ke alamat aslinya.
+	a, _, _ := c.DB.Get(store.Story+budi.String(), "A")
+	if chat, sender := origin(a); chat != all || sender != budiLID {
+		t.Fatalf("origin = %s %s", chat, sender)
+	}
+
+	seen := func(who types.JID) {
+		c.handle(&events.Receipt{MessageSource: types.MessageSource{Chat: all, Sender: me, IsFromMe: true, IsGroup: true}, MessageSender: who, MessageIDs: []string{"B"}, Type: types.ReceiptTypeReadSelf})
+	}
+	const unread = `SELECT unread FROM chats WHERE jid LIKE 'status:62811%'`
+	seen(grup)
+	eq(t, "orang lain yang dilihat", c.rows(t, unread), "2")
+	seen(budiLID)
+	eq(t, "dilihat di HP", c.rows(t, unread), "0")
+
+	// Status yang dihapus hilang, tapi cuma pemiliknya yang bisa menghapus.
+	c.handle(live(all, me, "X", proto_(waE2E.ProtocolMessage_REVOKE, "A", nil)))
+	c.handle(live(all, budiLID, "Y", proto_(waE2E.ProtocolMessage_REVOKE, "B", nil)))
+	eq(t, "setelah dihapus", c.rows(t, `SELECT id FROM messages ORDER BY id`), "A", "C")
+}
+
+func TestStatusDariLID(t *testing.T) {
+	c := client(t)
+	c.handle(live(types.StatusBroadcastJID, budiLID, "A", &waE2E.Message{Conversation: s("x")}))
+	c.wm.Store.LIDs.PutLIDMapping(context.Background(), budiLID, budi)
+	if err := c.mergeLIDs(); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "setelah nomornya diketahui", c.rows(t, `SELECT chat_jid||' '||sender_jid FROM messages`), "status:62811@s.whatsapp.net 62811@s.whatsapp.net")
+}
+
+func TestPasangStatus(t *testing.T) {
+	c := client(t)
+	ctx, mine := context.Background(), store.Story+me.String()
+	// "status:62811@s.whatsapp.net" terbaca whatsmeow sebagai nomor biasa, jadi harus ditolak sebelum dikirim.
+	if _, err := c.Send(ctx, store.Story+budi.String(), "halo", ""); err == nil || !strings.Contains(err.Error(), "tujuan tidak valid") {
+		t.Fatalf("mengirim ke status orang lain: %v", err)
+	}
+	if _, _, err := c.DB.Get(mine, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.post(ctx, types.StatusBroadcastJID, mine, storyText("halo semua")); err == nil {
+		t.Fatal("tidak ada koneksi, tapi dianggap terkirim")
+	}
+	eq(t, "yang tersimpan", c.rows(t, `SELECT chat_jid||'|'||text||'|'||status||'|'||(expires_ts - ts)||'|'||addr FROM messages`),
+		mine+"|halo semua|-1|86400|status@broadcast "+me.String())
+	if to, err := address(mine); to != types.StatusBroadcastJID || err != nil {
+		t.Fatalf("address = %s %v", to, err)
+	}
 }
