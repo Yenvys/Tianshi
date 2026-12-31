@@ -12,6 +12,10 @@ Diukur 31 Desember 2026 di Windows 11 dengan binary rilis (`-ldflags "-s -w"`). 
 | `wa search a -n 100000` (sengaja ekstrem) | 25,8 MB, 213 ms | - |
 | `wa chats` | 4,3 MB, 39 ms | - |
 | `wa read` | 5,0 MB, 36 ms | - |
+| `wa` (TUI) dengan dukungan gambar dan notifikasi, diam 20 detik, akun asli | 14,7 MB, CPU 0 ms | < 20 MB, ~0% |
+| Foto terbuka lalu diam (data buatan) | 10,3 MB, CPU 0 ms | < 20 MB, ~0% |
+| Video 480x848 dengan blok warna, 10 gambar per detik, 8 detik (data buatan) | 11,5 MB, CPU 0,53 detik. `ffmpeg` terpisah: 44 MB, sekitar 0,2 detik CPU per detik | - |
+| Video 480x848 dengan Sixel, 15 gambar per detik, 8 detik (gambar uji yang ramai) | 16,4 MB, CPU 1,17 detik, sekitar 2 MB per detik ke terminal | - |
 
 Sekali muat ulang layar (ada pesan baru) memakan sekitar 3,4 ms, paling sering tiap 100 ms.
 
@@ -19,6 +23,7 @@ Sekali muat ulang layar (ada pesan baru) memakan sekitar 3,4 ms, paling sering t
 
 - Tanpa penanganan, TUI diam di 21-23 MB setelah dipakai mengirim, karena Go menahan memori yang sudah tidak dipakai. `debug.FreeOSMemory()` 5 detik setelah kegiatan terakhir menurunkannya ke 17 MB. Timernya mati saat diam, jadi tidak ada biaya CPU.
 - `GOGC=50` cuma menurunkan 21,2 MB ke 18,7 MB dan membuat GC jalan hampir tiga kali lebih sering, jadi tidak dipakai.
+- Video Sixel lewat `tea.Image` memakan 8,5 detik CPU untuk 8 detik video dan 39 MB, walau cuma 10 gambar per detik. Penulis Sixel sendiri dengan palet tetap butuh 2-4 ms per gambar, dibanding 36-74 ms di library-nya. Foto tetap lewat `tea.Image`, sekali gambar sekitar 0,4 detik CPU.
 
 ## Belum diukur
 

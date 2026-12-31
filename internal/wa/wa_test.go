@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/proto/waWeb"
+	wmstore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -102,7 +104,7 @@ func TestPesanLangsung(t *testing.T) {
 	send(live(budi, me, "B", &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: s("ya"), ContextInfo: &waE2E.ContextInfo{StanzaID: s("A")}}}))
 	send(live(budi, budi, "C", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: s("foto")}}))
 	send(live(budi, budi, "D", &waE2E.Message{ViewOnceMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: s("rahasia")}}}}))
-	send(live(budi, budi, "E", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: s("x")}}))
+	send(live(budi, budi, "E", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: s("x"), Key: &waCommon.MessageKey{ID: s("A")}}}))
 	send(live(budi, budi, "F", &waE2E.Message{LocationMessage: &waE2E.LocationMessage{}}))
 	send(live(types.StatusBroadcastJID, budi, "S", text("status")))
 	send(live(types.NewJID("1", types.NewsletterServer), budi, "N", text("channel")))
@@ -386,4 +388,151 @@ func TestAlamatAsli(t *testing.T) {
 	if ctx.GetStanzaID() != "G" || ctx.GetParticipant() != budiLID.String() || ctx.GetQuotedMessage().GetConversation() != "dari LID" {
 		t.Fatalf("quote = %v", ctx)
 	}
+}
+
+func TestReaksiBintangSematMasuk(t *testing.T) {
+	c := client(t)
+	c.handle(live(grup, budi, "G", &waE2E.Message{Conversation: s("halo")}))
+	key := &waCommon.MessageKey{ID: s("G")}
+	c.handle(live(grup, me, "R", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Key: key, Text: s("👍"), SenderTimestampMS: proto.Int64(5)}}))
+	pin := func(typ waE2E.PinInChatMessage_Type) {
+		c.handle(live(grup, budi, "P", &waE2E.Message{
+			PinInChatMessage:   &waE2E.PinInChatMessage{Key: key, Type: typ.Enum()},
+			MessageContextInfo: &waE2E.MessageContextInfo{MessageAddOnDurationInSecs: proto.Uint32(3600)}}))
+	}
+	pin(waE2E.PinInChatMessage_PIN_FOR_ALL)
+	c.handle(&events.Star{ChatJID: grup, SenderJID: budi, MessageID: "G", Action: &waSyncAction.StarAction{Starred: proto.Bool(true)}})
+	m, _, _ := c.DB.Get(grup.String(), "G")
+	if m.Reactions != "👍" || !m.Starred || m.PinnedUntil-m.TS < 3599 || m.PinnedUntil-m.TS > 3601 {
+		t.Fatalf("%+v", m)
+	}
+	pin(waE2E.PinInChatMessage_UNPIN_FOR_ALL)
+	if m, _, _ = c.DB.Get(grup.String(), "G"); m.PinnedUntil != 0 {
+		t.Fatal("sematannya tidak lepas")
+	}
+	eq(t, "jumlah pesan dan unread", c.rows(t, `SELECT (SELECT count(*) FROM messages)||'-'||unread FROM chats`), "1-1")
+	c.handle(&events.DeleteForMe{ChatJID: grup, SenderJID: budi, MessageID: "G"})
+	eq(t, "dihapus dari HP", c.rows(t, `SELECT id FROM messages`))
+}
+
+func TestIsiTerusan(t *testing.T) {
+	media, _ := proto.Marshal(&waE2E.Message{
+		MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: []byte("rahasia")},
+		ImageMessage:       &waE2E.ImageMessage{Caption: s("foto"), ContextInfo: &waE2E.ContextInfo{StanzaID: s("lama"), ForwardingScore: proto.Uint32(2)}}})
+	for _, tc := range []struct {
+		m     store.Message
+		score uint32
+	}{
+		{store.Message{Kind: "text", Text: "halo"}, 1},
+		{store.Message{Kind: "text", Text: "punya gw", FromMe: true}, 0},
+		{store.Message{Kind: "image", Text: "foto", Media: media}, 3},
+	} {
+		msg, err := forwarded(tc.m, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind, text, ctx := content(msg)
+		if kind != tc.m.Kind || text != tc.m.Text || ctx.GetForwardingScore() != tc.score || ctx.GetIsForwarded() != (tc.score > 0) ||
+			ctx.GetExpiration() != 60 || ctx.GetStanzaID() != "" || msg.MessageContextInfo != nil {
+			t.Errorf("%s: %v", tc.m.Kind, msg)
+		}
+	}
+	for _, kind := range []string{"viewonce", "other"} {
+		if _, err := forwarded(store.Message{Kind: kind}, 0); err == nil {
+			t.Errorf("%s seharusnya ditolak", kind)
+		}
+	}
+}
+
+// Letak pengirim di index app state harus sama dengan yang dipakai HP, kalau tidak HP mengabaikannya.
+func TestAlamatDiAppState(t *testing.T) {
+	for _, tc := range []struct {
+		m    store.Message
+		want string
+	}{
+		{store.Message{Chat: budi.String(), Sender: budi.String(), ID: "A"}, "[deleteMessageForMe 62811@s.whatsapp.net A 0 0]"},
+		{store.Message{Chat: budi.String(), Sender: me.String(), ID: "A", FromMe: true}, "[deleteMessageForMe 62811@s.whatsapp.net A 1 0]"},
+		{store.Message{Chat: grup.String(), Sender: budi.String(), ID: "A", Addr: grup.String() + " " + budiLID.String()}, "[deleteMessageForMe 1203@g.us A 0 999@lid]"},
+		{store.Message{Chat: grup.String(), Sender: me.String(), ID: "A", FromMe: true}, "[deleteMessageForMe 1203@g.us A 1 0]"},
+	} {
+		if got := fmt.Sprint(deletePatch(tc.m).Mutations[0].Index); got != tc.want {
+			t.Errorf("dapat %s, mau %s", got, tc.want)
+		}
+	}
+}
+
+func TestRiwayatReaksiDanBintang(t *testing.T) {
+	c := client(t)
+	key := &waCommon.MessageKey{ID: s("G"), RemoteJID: s(grup.String()), Participant: s(budi.String()), FromMe: proto.Bool(false)}
+	hs := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT.Enum(), Conversations: []*waHistorySync.Conversation{{
+		ID: s(grup.String()), Messages: []*waHistorySync.HistorySyncMsg{{Message: &waWeb.WebMessageInfo{
+			Key: key, Message: &waE2E.Message{Conversation: s("halo")}, MessageTimestamp: proto.Uint64(100), Starred: proto.Bool(true),
+			Reactions: []*waWeb.Reaction{
+				{Key: &waCommon.MessageKey{FromMe: proto.Bool(true)}, Text: s("👍"), SenderTimestampMS: proto.Int64(1)},
+				{Key: &waCommon.MessageKey{Participant: s(budi.String())}, Text: s("😂"), SenderTimestampMS: proto.Int64(2)},
+			}}}}}}}
+	if err := c.processHistory(context.Background(), bytes.NewReader(pack(t, hs))); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := c.DB.Get(grup.String(), "G")
+	if !m.Starred || m.Reactions != "👍 😂" {
+		t.Fatalf("%+v", m)
+	}
+	eq(t, "siapa", c.rows(t, `SELECT sender_jid FROM reactions ORDER BY ts`), me.String(), budi.String())
+}
+
+func TestFileDiPesan(t *testing.T) {
+	c := client(t)
+	key := []byte("kunci")
+	for id, m := range map[string]*waE2E.Message{
+		"A": {ImageMessage: &waE2E.ImageMessage{Mimetype: s("image/jpeg"), MediaKey: key}},
+		"B": {AudioMessage: &waE2E.AudioMessage{Mimetype: s("audio/ogg; codecs=opus"), MediaKey: key}},
+		"C": {DocumentMessage: &waE2E.DocumentMessage{FileName: s("a.pdf"), MediaKey: key}},
+		"D": {AssociatedChildMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Mimetype: s("video/mp4"), MediaKey: key}}}},
+		"E": {Conversation: s("teks")},
+	} {
+		c.handle(live(budi, budi, id, m))
+		got, _, err := c.DB.Get(budi.String(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := attachment(got)
+		if id == "E" {
+			if file != nil {
+				t.Fatal("teks tidak punya file")
+			}
+			continue
+		}
+		want := map[string]string{"A": ".jpg", "B": ".ogg", "C": "a.pdf", "D": ".mp4"}[id]
+		if file == nil || !bytes.Equal(file.GetMediaKey(), key) || !strings.HasSuffix(fileName(got, file), want) {
+			t.Fatalf("%s: %v", id, file)
+		}
+	}
+	if _, _, err := c.Download(context.Background(), budi.String(), "A"); err == nil || !strings.Contains(err.Error(), "tidak tersambung") {
+		t.Fatalf("tanpa koneksi = %v", err)
+	}
+}
+
+func TestPesanYangDiberitahukan(t *testing.T) {
+	c := client(t)
+	var got []string
+	c.Incoming = func(m store.Message) { got = append(got, m.ID) }
+	text := func(chat, sender types.JID, id string, age time.Duration) {
+		e := live(chat, sender, id, &waE2E.Message{Conversation: s("x")})
+		e.Info.Timestamp = time.Now().Add(-age)
+		c.handle(e)
+	}
+	text(budi, budi, "baru", 0)
+	text(budi, budi, "lama", time.Hour)
+	text(budi, me, "sendiri", 0)
+	text(grup, budi, "grup", 0)
+	c.wm.Store.ChatSettings.PutMutedUntil(context.Background(), grup, wmstore.MutedForever)
+	text(grup, budi, "bisu", 0)
+	// Setelan bisunya tercatat sebagai LID, pesannya datang dari nomor.
+	c.wm.Store.LIDs.PutLIDMapping(context.Background(), budiLID, budi)
+	c.wm.Store.ChatSettings.PutMutedUntil(context.Background(), budiLID, time.Now().Add(time.Hour))
+	text(budi, budi, "bisu2", 0)
+	c.wm.Store.ChatSettings.PutMutedUntil(context.Background(), budiLID, time.Now().Add(-time.Hour))
+	text(budi, budi, "bisunya habis", 0)
+	eq(t, "yang diberitahukan", got, "baru", "grup", "bisunya habis")
 }

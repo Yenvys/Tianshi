@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -81,12 +82,30 @@ func (c *Client) ingest(e *events.Message) error {
 		return err
 	}
 	pm := e.Message.GetProtocolMessage()
+	if r := e.Message.GetReactionMessage(); r.GetKey().GetID() != "" {
+		who := c.base(e.Info, "")
+		return c.DB.React(who.Chat, store.Reaction{ID: r.GetKey().GetID(), Sender: who.Sender, Emoji: r.GetText(), TS: r.GetSenderTimestampMS()})
+	}
+	if p := e.Message.GetPinInChatMessage(); p != nil {
+		until := int64(0)
+		if p.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL {
+			until = e.Info.Timestamp.Unix() + int64(e.Message.GetMessageContextInfo().GetMessageAddOnDurationInSecs())
+		}
+		return c.DB.Pin(c.canon(e.Info.Chat), p.GetKey().GetID(), until)
+	}
 	if pm == nil {
 		m, ok := c.convert(e)
 		if !ok {
 			return nil
 		}
-		return c.DB.Save(m)
+		if err := c.DB.Save(m); err != nil {
+			return err
+		}
+		// Pesan lama yang baru sampai setelah lama terputus cukup kelihatan dari jumlahnya.
+		if !m.FromMe && time.Since(e.Info.Timestamp) < time.Minute && !c.muted(context.Background(), e.Info.Chat) {
+			c.Incoming(m)
+		}
+		return nil
 	}
 	who, id := c.base(e.Info, ""), pm.GetKey().GetID()
 	switch pm.GetType() {

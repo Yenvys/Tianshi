@@ -45,7 +45,7 @@ func TestSaveTidakGanda(t *testing.T) {
 	db := temp(t)
 	must(t, db.Save(msg("A", "jadi ntar malem?")))
 	must(t, db.Save(msg("A", "jadi ntar malem?")))
-	must(t, db.SaveHistory(Chat{JID: budi}, []Message{msg("A", "jadi ntar malem?"), msg("B", "lama")}))
+	must(t, db.SaveHistory(Chat{JID: budi}, []Message{msg("A", "jadi ntar malem?"), msg("B", "lama")}, nil))
 	if n := count(t, db, `SELECT count(*) FROM messages`); n != 2 {
 		t.Fatalf("pesan = %d, mau 2", n)
 	}
@@ -95,7 +95,7 @@ func TestPesanSementara(t *testing.T) {
 	db := temp(t)
 	basi, segar := msg("A", "basi"), msg("B", "segar")
 	basi.ExpiresTS, segar.ExpiresTS = time.Now().Unix()-1, time.Now().Unix()+3600
-	must(t, db.SaveHistory(Chat{JID: budi}, []Message{basi, segar, msg("C", "biasa")}))
+	must(t, db.SaveHistory(Chat{JID: budi}, []Message{basi, segar, msg("C", "biasa")}, nil))
 	must(t, db.PurgeExpired())
 	if count(t, db, `SELECT count(*) FROM messages`) != 2 || count(t, db, match, "basi") != 0 {
 		t.Fatal("cuma pesan kedaluwarsa yang boleh terhapus")
@@ -166,7 +166,7 @@ func TestQuery(t *testing.T) {
 	now := time.Now().Unix()
 	a, b, basi := msg("A", "makanan enak"), msg("B", "jadi, jam 8"), msg("C", "makanan basi")
 	a.TS, b.TS, basi.TS, basi.ExpiresTS = now-300, now-200, now-100, now+1
-	must(t, db.SaveHistory(Chat{JID: budi, Pinned: true}, []Message{a, b, basi}))
+	must(t, db.SaveHistory(Chat{JID: budi, Pinned: true}, []Message{a, b, basi}, nil))
 	must(t, db.Save(Message{Chat: "1@g.us", Sender: budi, ID: "G", TS: now, Kind: "text", Text: "makan yuk"}))
 	must(t, db.SetName("1@g.us", "Keluarga"))
 	_, err := db.Exec(`UPDATE messages SET expires_ts = ? WHERE id = 'C'`, now-1) // kedaluwarsa tapi belum sempat dihapus
@@ -232,7 +232,8 @@ func TestMigrasiDariVersi1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "messages.db")
 	db := open(t, path)
 	must(t, db.Save(msg("A", "lama")))
-	_, err := db.Exec(`DROP INDEX messages_id; ALTER TABLE messages DROP COLUMN addr; PRAGMA user_version = 1`)
+	_, err := db.Exec(`DROP TABLE reactions; ALTER TABLE messages DROP COLUMN starred; ALTER TABLE messages DROP COLUMN pinned_until;
+		DROP INDEX messages_id; ALTER TABLE messages DROP COLUMN addr; PRAGMA user_version = 1`)
 	must(t, err)
 	must(t, db.Close())
 
@@ -292,5 +293,61 @@ func TestUnreadGetNewer(t *testing.T) {
 	}
 	if n, err := db.Newer(budi, 100); n != 2 || err != nil {
 		t.Fatalf("Newer = %d %v", n, err)
+	}
+}
+
+func TestReaksi(t *testing.T) {
+	db := temp(t)
+	const ani, lid = "62822@s.whatsapp.net", "9@lid"
+	must(t, db.Save(msg("A", "halo")))
+	get := func() string {
+		t.Helper()
+		m, _, err := db.Get(budi, "A")
+		must(t, err)
+		return m.Reactions
+	}
+	must(t, db.React(budi, Reaction{"A", budi, "👍", 10}))
+	must(t, db.React(budi, Reaction{"A", ani, "😂", 20}))
+	must(t, db.React(budi, Reaction{"A", budi, "❤️", 30})) // satu orang cuma satu reaksi
+	must(t, db.React(budi, Reaction{"A", budi, "👍", 10}))  // yang lama datang lagi
+	if get() != "😂 ❤️" {
+		t.Fatalf("reaksi = %q", get())
+	}
+	must(t, db.React(budi, Reaction{"A", budi, "", 40}))
+	must(t, db.React(budi, Reaction{"A", budi, "❤️", 30}))
+	if rs, err := db.Reactions(budi, "A"); err != nil || len(rs) != 1 || rs[0].Sender != ani || get() != "😂" {
+		t.Fatalf("setelah dicabut = %q %+v %v", get(), rs, err)
+	}
+
+	// Orang yang sama, dulu tercatat sebagai LID.
+	must(t, db.React(budi, Reaction{"A", lid, "🙏", 50}))
+	must(t, db.MergeJID(lid, ani))
+	if get() != "🙏" {
+		t.Fatalf("setelah digabung = %q", get())
+	}
+	must(t, db.Revoke(budi, budi, "A"))
+	if n := count(t, db, `SELECT count(*) FROM reactions`); n != 0 {
+		t.Fatalf("masih ada %d reaksi di pesan yang ditarik", n)
+	}
+}
+
+func TestBintangSematDanHapus(t *testing.T) {
+	db := temp(t)
+	must(t, db.Save(msg("A", "halo")))
+	must(t, db.Save(msg("B", "tetap")))
+	must(t, db.Star(budi, "A", true))
+	must(t, db.Pin(budi, "A", 500))
+	m, _, err := db.Get(budi, "A")
+	must(t, err)
+	if !m.Starred || m.PinnedUntil != 500 {
+		t.Fatalf("%+v", m)
+	}
+	must(t, db.React(budi, Reaction{"A", budi, "👍", 10}))
+	must(t, db.Delete(budi, "A"))
+	if ms, _ := db.Messages(budi, 10); len(ms) != 1 || ms[0].ID != "B" || count(t, db, `SELECT count(*) FROM reactions`) != 0 {
+		t.Fatalf("sisa = %+v", ms)
+	}
+	if ms, _ := db.Search("halo", "", 10); len(ms) != 0 {
+		t.Fatal("pesan yang dihapus masih bisa dicari")
 	}
 }

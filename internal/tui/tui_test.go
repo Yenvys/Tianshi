@@ -14,13 +14,15 @@ import (
 	"whatsli/internal/store"
 )
 
-const budi, ani, grup = "62811@s.whatsapp.net", "62822@s.whatsapp.net", "1@g.us"
+const budi, ani, grup, gw = "62811@s.whatsapp.net", "62822@s.whatsapp.net", "1@g.us", "62800@s.whatsapp.net"
 
 type fake struct {
 	*model
 	t    *testing.T
 	sent []string
 	read []string
+	did  []string
+	raw  []string // yang ditulis langsung ke terminal
 	err  error
 }
 
@@ -37,8 +39,12 @@ func start(t *testing.T, w, h int) *fake {
 			t.Fatal(err)
 		}
 	}
+	var many []store.Message
 	for i := range 250 {
-		add(budi, budi, fmt.Sprintf("B%d", i), fmt.Sprintf("pesan ke-%d", i), now-1000+int64(i))
+		many = append(many, store.Message{Chat: budi, Sender: budi, ID: fmt.Sprintf("B%d", i), TS: now - 1000 + int64(i), Kind: "text", Text: fmt.Sprintf("pesan ke-%d", i)})
+	}
+	if err := db.SaveHistory(store.Chat{JID: budi, Unread: 250}, many, nil); err != nil {
+		t.Fatal(err)
 	}
 	add(grup, ani, "G1", "rapat jam 8", now-10)
 	add(ani, ani, "A1", "halo dari arsip", now-5)
@@ -48,18 +54,37 @@ func start(t *testing.T, w, h int) *fake {
 	f := &fake{t: t}
 	f.model, err = newModel(Backend{
 		DB:    db,
-		Names: func() (map[string]string, error) { return map[string]string{budi: "Budi", ani: "~Ani"}, nil },
+		Names: func() (map[string]string, error) { return map[string]string{budi: "Budi", ani: "~Ani", gw: "Gw"}, nil },
 		Send: func(chat, text, reply string) error {
 			f.sent = append(f.sent, chat+"|"+text+"|"+reply)
 			return f.err
 		},
 		MarkRead: func(chat string) error { f.read = append(f.read, chat); return db.MarkRead(chat) },
 		Online:   func() bool { return true },
+		Me:       gw,
+		React: func(chat, id, emoji string) error {
+			f.did = append(f.did, "react "+id+" "+emoji)
+			return db.React(chat, store.Reaction{ID: id, Sender: gw, Emoji: emoji, TS: time.Now().UnixMilli()})
+		},
+		Pin: func(chat, id string, d time.Duration) error {
+			f.did = append(f.did, fmt.Sprint("pin ", id, " ", d))
+			return db.Pin(chat, id, int64(d))
+		},
+		Star: func(chat, id string, on bool) error {
+			f.did = append(f.did, fmt.Sprint("star ", id, " ", on))
+			return db.Star(chat, id, on)
+		},
+		Edit: func(chat, id, text string) error { f.did = append(f.did, "edit "+id+" "+text); return f.err },
+		Delete: func(chat, id string, all bool) error {
+			f.did = append(f.did, fmt.Sprint("delete ", id, " ", all))
+			return db.Delete(chat, id)
+		},
+		Forward: func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.shift = func() bool { return false } // jangan bergantung pada keyboard asli
+	f.shift, f.vscode = func() bool { return false }, false // jangan bergantung pada keyboard dan terminal asli
 	f.do(tea.WindowSizeMsg{Width: w, Height: h})
 	return f
 }
@@ -79,8 +104,14 @@ func (f *fake) run(cmd tea.Cmd) {
 		for _, c := range m {
 			f.run(c)
 		}
-	case sentMsg, markedMsg:
+	case sentMsg, markedMsg, doneMsg, playMsg:
 		f.do(m)
+	case tea.RawMsg:
+		f.raw = append(f.raw, fmt.Sprint(m.Msg))
+	default:
+		if m == tea.ClearScreen() {
+			f.raw = append(f.raw, "bersihkan")
+		}
 	}
 }
 
@@ -303,7 +334,7 @@ func TestSalinDanKutipan(t *testing.T) {
 	f.do(reloadMsg{})
 	f.click("Budi", tea.MouseLeft)
 	f.want("kutipan dari luar halaman yang dimuat", true, "┃ Budi: pesan ke-3")
-	f.keys("k", "m", "j", "enter")
+	f.keys("k", "m", "j", "j", "enter")
 	if copied != "*tebal*\nbaris dua" {
 		t.Fatalf("tersalin %q", copied)
 	}
@@ -433,5 +464,129 @@ func TestBlokPakaiMouse(t *testing.T) {
 	}
 	if _, cmd := f.Update(ctrlC); cmd == nil {
 		t.Fatal("setelah menyalin, Ctrl+C harus menutup lagi")
+	}
+}
+
+// menu membuka menu klik kanan sebuah pesan lalu memilih isinya satu per satu.
+func (f *fake) menu(text string, picks ...string) {
+	f.t.Helper()
+	f.click(text, tea.MouseRight)
+	for _, p := range picks {
+		f.click(p, tea.MouseLeft)
+	}
+}
+
+func (f *fake) wantDid(want ...string) {
+	f.t.Helper()
+	if fmt.Sprint(f.did) != fmt.Sprint(want) {
+		f.t.Fatalf("did = %q, mau %q\n%s", f.did, want, f.screen())
+	}
+	f.did = nil
+}
+
+func TestReaksi(t *testing.T) {
+	f := start(t, 100, 24)
+	f.click("Budi", tea.MouseLeft)
+	f.DB.React(budi, store.Reaction{ID: "B245", Sender: budi, Emoji: "👍", TS: 1})
+	f.menu("pesan ke-245", "React")
+	f.want("belum ada yang bisa dicabut", false, "Cabut reaksi")
+	f.click("👍", tea.MouseLeft)
+	f.wantDid("react B245 👍")
+	f.want("jumlahnya digabung", true, "👍 2")
+	f.menu("pesan ke-245", "Info pesan")
+	f.want("siapa saja", true, "👍 Budi", "👍 Gw")
+	f.keys("esc")
+	f.menu("pesan ke-245", "React", "Cabut reaksi")
+	f.wantDid("react B245 ")
+}
+
+func TestBintangDanSematan(t *testing.T) {
+	f := start(t, 100, 24)
+	f.click("Budi", tea.MouseLeft)
+	f.menu("pesan ke-245", "Bintang")
+	f.want("tanda bintang", true, "pesan ke-245 ★")
+	f.menu("pesan ke-245", "Hapus bintang")
+	f.menu("pesan ke-246", "Sematkan", "7 hari")
+	f.want("tanda sematan", true, "pesan ke-246 [disematkan]")
+	f.menu("pesan ke-246", "Lepas sematan")
+	f.want("tanda sematan hilang", false, "[disematkan]")
+	f.wantDid("star B245 true", "star B245 false", "pin B246 168h0m0s", "pin B246 0s")
+}
+
+func TestHapus(t *testing.T) {
+	f := start(t, 100, 24)
+	now := time.Now().Unix()
+	f.DB.Save(store.Message{Chat: budi, Sender: gw, FromMe: true, ID: "M1", TS: now, Kind: "text", Text: "punya gw", Status: store.StatusSent})
+	f.DB.Save(store.Message{Chat: budi, Sender: gw, FromMe: true, ID: "M2", TS: now - 7*86400, Kind: "text", Text: "minggu lalu", Status: store.StatusSent})
+	f.click("Budi", tea.MouseLeft)
+	f.menu("pesan ke-245", "Hapus")
+	f.want("pesan orang lain", false, "semua orang")
+	f.keys("enter") // yang tersorot Batal, jadi Enter dua kali tidak menghapus apa pun
+	f.wantDid()
+	f.menu("pesan ke-245", "Hapus", "Hapus untuk gw saja")
+	f.want("hilang dari layar", false, "pesan ke-245")
+	f.menu("punya gw", "Hapus", "Hapus untuk semua orang")
+	f.wantDid("delete B245 false", "delete M1 true")
+}
+
+func TestTeruskan(t *testing.T) {
+	f := start(t, 100, 24)
+	f.click("Budi", tea.MouseLeft)
+	f.read = nil
+	f.menu("pesan ke-245", "Teruskan")
+	f.want("petunjuk", true, "Pilih tujuan")
+	f.click("Keluarga", tea.MouseLeft)
+	f.wantDid() // harus dikonfirmasi dulu
+	f.click("Teruskan ke Keluarga", tea.MouseLeft)
+	f.wantDid("forward B245 " + grup)
+	if f.chat != budi || len(f.read) != 0 {
+		t.Fatal("chat tujuan ikut terbuka")
+	}
+	f.menu("pesan ke-245", "Teruskan")
+	f.keys("esc")
+	f.click("Keluarga", tea.MouseLeft)
+	if f.wantDid(); f.chat != grup {
+		t.Fatal("setelah dibatalkan, klik harus membuka chat lagi")
+	}
+}
+
+func TestEdit(t *testing.T) {
+	f := start(t, 100, 24)
+	now := time.Now().Unix()
+	own := func(chat, id, text string, ts int64, status int) {
+		f.DB.Save(store.Message{Chat: chat, Sender: gw, FromMe: true, ID: id, TS: ts, Kind: "text", Text: text, Status: status})
+	}
+	own(budi, "M1", "salah ketik", now, store.StatusSent)
+	own(grup, "M2", "sudah lama", now-16*60, store.StatusSent)
+	own(budi, "M3", "gagal ini", now, store.StatusFailed)
+	for _, text := range []string{"sudah lama", "pesan ke-249", "gagal ini"} {
+		if f.click("Budi", tea.MouseLeft); text == "sudah lama" {
+			f.click("Keluarga", tea.MouseLeft)
+		}
+		f.menu(text)
+		f.want(text, false, "Edit")
+		f.keys("esc")
+	}
+	f.keys("i", "draf", "esc")
+	f.menu("salah ketik", "Edit")
+	if f.input.Value() != "salah ketik" {
+		t.Fatalf("isi kotak = %q", f.input.Value())
+	}
+	f.keys("!", "enter")
+	f.wantDid("edit M1 salah ketik!")
+	if f.input.Value() != "draf" || len(f.sent) != 0 {
+		t.Fatalf("draf = %q, sent = %q", f.input.Value(), f.sent)
+	}
+	f.menu("salah ketik", "Edit")
+	f.keys("esc")
+	if f.wantDid(); f.input.Value() != "draf" {
+		t.Fatalf("setelah batal, draf = %q", f.input.Value())
+	}
+	f.err = errors.New("ditolak server")
+	f.menu("salah ketik", "Edit")
+	f.keys("?", "enter")
+	f.want("gagal", true, "ditolak server")
+	if f.input.Value() != "salah ketik?\ndraf" {
+		t.Fatalf("teks yang gagal hilang, isi kotak = %q", f.input.Value())
 	}
 }

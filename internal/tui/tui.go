@@ -2,7 +2,10 @@
 package tui
 
 import (
+	"context"
 	"fmt"
+	"image"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -16,6 +19,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"whatsli/internal/book"
+	"whatsli/internal/media"
 	"whatsli/internal/store"
 )
 
@@ -24,8 +28,12 @@ const (
 	maxHits   = 200
 	maxText   = 65536
 	idleAfter = 5 * time.Second
-	rowArsip  = "arsip" // baris daftar yang bukan chat
-	rowBack   = "kembali"
+
+	// Batas dari WhatsApp. Lewat dari ini perubahannya diabaikan oleh penerima.
+	editWindow   = 15 * time.Minute
+	revokeWindow = 60 * time.Hour
+	rowArsip     = "arsip" // baris daftar yang bukan chat
+	rowBack      = "kembali"
 )
 
 type Backend struct {
@@ -34,6 +42,18 @@ type Backend struct {
 	Send     func(chat, text, replyTo string) error
 	MarkRead func(chat string) error
 	Online   func() bool
+
+	Me      string // JID kita sendiri
+	React   func(chat, id, emoji string) error
+	Pin     func(chat, id string, d time.Duration) error
+	Star    func(chat, id string, on bool) error
+	Edit    func(chat, id, text string) error
+	Delete  func(chat, id string, everyone bool) error
+	Forward func(chat, id, to string) error
+
+	Fetch    func(ctx context.Context, chat, id string) (path string, err error) // mengunduh file di satu pesan
+	SaveFile func(chat, id string) (path string, err error)                      // menyimpannya ke folder Downloads
+	Notify   func(title, body string)
 }
 
 type (
@@ -43,7 +63,13 @@ type (
 		reply      store.Message
 		err        error
 	}
-	markedMsg struct{ err error }
+	markedMsg   struct{ err error }
+	incomingMsg store.Message
+	doneMsg     struct { // satu aksi dari menu pesan sudah selesai
+		err        error
+		chat, text string // teks yang dikembalikan ke kotak tulis kalau gagal
+		note       string // yang ditampilkan kalau berhasil
+	}
 )
 
 type focus int
@@ -62,12 +88,16 @@ type row struct {
 	pinned         bool
 }
 
+type item struct {
+	label string
+	run   func() tea.Cmd // nil berarti cuma menutup popup
+}
+
 type popup struct {
 	x, y  int
-	items []string
+	items []item
 	menu  bool // item bisa dipilih
 	at    int
-	msg   store.Message
 }
 
 // block adalah teks yang diblok pakai mouse. Posisinya baris di lines dan kolom di dalam baris itu.
@@ -77,6 +107,7 @@ type model struct {
 	Backend
 	copy   func(string) error
 	shift  func() bool
+	vscode bool // jalan di terminal VS Code
 	book   book.Book
 	online bool
 	w, h   int
@@ -89,18 +120,27 @@ type model struct {
 	listTop int
 	archive bool // yang tampil isi arsip
 
-	chat   string
-	msgs   []store.Message
-	skip   int // jumlah pesan yang lebih baru dari msgs
-	lines  []line
-	top    int
-	follow bool   // menempel di pesan terbaru
-	sel    string // ID pesan yang dipilih
-	block  *block
+	chat    string
+	msgs    []store.Message
+	skip    int // jumlah pesan yang lebih baru dari msgs
+	lines   []line
+	top     int
+	follow  bool   // menempel di pesan terbaru
+	sel     string // ID pesan yang dipilih
+	block   *block
+	player  *player
+	painted image.Rectangle // video yang sedang tergambar langsung di layar
+
+	frames       func(ctx context.Context, path string, fps, w, h int, show func(*image.NRGBA)) error
+	sound        func(ctx context.Context, path string) error
+	cellW, cellH int               // ukuran satu huruf dalam piksel
+	protocol     tea.ImageProtocol // cara terminalnya menggambar
 
 	input   textarea.Model
 	drafts  map[string]string
 	reply   store.Message // ID kosong berarti tidak membalas
+	editing store.Message // ID kosong berarti tidak mengedit. Selama mengedit, drafnya disimpan di drafts
+	forward store.Message // pesan yang sedang dipilihkan tujuannya
 	outbox  []sentMsg     // dikirim satu per satu supaya urutannya tidak tertukar
 	leaving bool
 
@@ -117,7 +157,8 @@ type model struct {
 }
 
 func newModel(b Backend) (*model, error) {
-	m := &model{Backend: b, copy: clipboard.WriteAll, shift: shiftHeld, drafts: map[string]string{}, input: newInput(), query: newQuery(), idle: time.AfterFunc(idleAfter, debug.FreeOSMemory)}
+	m := &model{Backend: b, copy: clipboard.WriteAll, shift: shiftHeld, vscode: os.Getenv("TERM_PROGRAM") == "vscode", drafts: map[string]string{}, input: newInput(), query: newQuery(),
+		frames: media.Frames, sound: media.Sound, cellW: 10, cellH: 20, protocol: tea.ImageProtocolHalfBlocks, idle: time.AfterFunc(idleAfter, debug.FreeOSMemory)}
 	if err := m.refresh(); err != nil {
 		return nil, err
 	}
@@ -151,7 +192,7 @@ func newQuery() textinput.Model {
 	return q
 }
 
-func (m *model) Init() tea.Cmd { return nil }
+func (m *model) Init() tea.Cmd { return tea.RequestImageSupport }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.idle.Reset(idleAfter)
@@ -178,8 +219,27 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.reload()
+	case doneMsg:
+		m.reload()
+		if msg.err != nil {
+			m.fail(msg.err)
+			m.giveBack(msg.chat, msg.text)
+		} else if msg.note != "" {
+			m.notice = oneLine(book.Clean(msg.note))
+		}
+	case tea.ImageSupportMsg:
+		m.cellW, m.cellH, m.protocol = msg.CellWidth, msg.CellHeight, msg.Protocol
+		if m.vscode { // di sini foto pernah kosong padahal blok warna muncul, dan fitur gambarnya memang mati secara bawaan
+			m.protocol = tea.ImageProtocolHalfBlocks
+		}
+	case playMsg:
+		cmd = m.played(msg)
+	case incomingMsg:
+		m.notify(store.Message(msg))
 	case tea.MouseClickMsg:
 		cmd = m.click(msg)
+	case tea.MouseReleaseMsg:
+		cmd = m.release(msg)
 	case tea.MouseMotionMsg:
 		m.drag(msg)
 	case tea.MouseWheelMsg:
@@ -189,7 +249,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	default:
 		cmd = m.write(msg)
 	}
-	return m, tea.Batch(cmd, m.mark())
+	return m, tea.Batch(cmd, m.mark(), m.wipe())
 }
 
 func (m *model) fail(err error) {
@@ -270,8 +330,7 @@ func (m *model) fetch(keep int) {
 
 // mark menandai chat dibaca hanya kalau pesan terbarunya benar-benar terlihat.
 func (m *model) mark() tea.Cmd {
-	visible := m.chat != "" && !m.searching && (m.wide() || m.focus != onList) && m.bodyH() > 0
-	if m.marking || m.blurred || !m.online || !m.follow || !visible || m.unread() == 0 {
+	if m.marking || m.blurred || !m.online || !m.follow || !m.paneShown() || m.unread() == 0 {
 		return nil
 	}
 	m.marking = true
@@ -325,6 +384,10 @@ func (m *model) enter() {
 	case rowBack:
 		m.setArchive(false)
 	default:
+		if m.forward.ID != "" {
+			m.confirmForward(m.cur)
+			return
+		}
 		m.open(m.cur)
 	}
 }
@@ -333,9 +396,11 @@ func (m *model) open(chat string) {
 	m.stopSearch()
 	m.focus = onChat
 	m.input.Blur()
+	m.forward = store.Message{}
 	if chat == m.chat {
 		return
 	}
+	m.stopEdit()
 	if m.chat != "" {
 		m.drafts[m.chat] = m.input.Value()
 	}
@@ -396,6 +461,11 @@ func (m *model) pick(n int) {
 		return
 	}
 	m.sel = m.msgs[at].ID
+	m.see(at)
+}
+
+// see menggulir secukupnya supaya pesan ke-at kelihatan.
+func (m *model) see(at int) {
 	first, last := m.span(at)
 	h := m.bodyH()
 	switch {
@@ -435,6 +505,7 @@ func (m *model) startWriting() {
 		return
 	}
 	m.stopSearch()
+	m.forward = store.Message{}
 	m.focus = onInput
 	m.input.Focus()
 }
@@ -483,6 +554,13 @@ func (m *model) submit() tea.Cmd {
 		m.notice = fmt.Sprintf("Pesannya terlalu panjang, maksimal %d karakter", maxText)
 		return nil
 	}
+	if old := m.editing; old.ID != "" {
+		m.stopEdit()
+		if text == old.Text {
+			return nil
+		}
+		return m.perform(text, func() error { return m.Edit(old.Chat, old.ID, text) })
+	}
 	m.outbox = append(m.outbox, sentMsg{chat: m.chat, text: text, reply: m.reply})
 	m.reply = store.Message{}
 	m.setInput("")
@@ -507,14 +585,10 @@ func (m *model) finished(s sentMsg) tea.Cmd {
 	m.reload()
 	if s.err != nil {
 		m.fail(s.err)
-		back := func(now string) string { return strings.TrimRight(s.text+"\n"+now, "\n") }
-		if s.chat == m.chat {
-			m.setInput(back(m.input.Value()))
-			if m.reply.ID == "" {
-				m.reply = s.reply
-			}
-		} else {
-			m.drafts[s.chat] = back(m.drafts[s.chat])
+		m.giveBack(s.chat, s.text)
+		if s.chat == m.chat && m.reply.ID == "" && m.editing.ID == "" {
+			m.reply = s.reply
+			m.settle()
 		}
 	}
 	if len(m.outbox) == 0 {
@@ -523,10 +597,38 @@ func (m *model) finished(s sentMsg) tea.Cmd {
 	return m.sendNext()
 }
 
+// giveBack menaruh teks di depan draf, supaya tidak ada tulisan yang hilang.
+func (m *model) giveBack(chat, text string) {
+	if text == "" {
+		return
+	}
+	if chat == m.chat && m.editing.ID == "" {
+		m.setInput(strings.TrimRight(text+"\n"+m.input.Value(), "\n"))
+		return
+	}
+	m.drafts[chat] = strings.TrimRight(text+"\n"+m.drafts[chat], "\n")
+}
+
+func (m *model) startEdit(x store.Message) {
+	m.stopEdit()
+	m.drafts[m.chat] = m.input.Value()
+	m.editing, m.reply = x, store.Message{}
+	m.startWriting()
+	m.setInput(x.Text)
+}
+
+func (m *model) stopEdit() {
+	if m.editing.ID != "" {
+		m.editing = store.Message{}
+		m.setInput(m.drafts[m.chat])
+	}
+}
+
 // --- pencarian
 
 func (m *model) startSearch() {
 	m.searching, m.hits, m.noHits, m.focus = true, nil, "", onQuery
+	m.forward = store.Message{}
 	m.input.Blur()
 	m.query.Reset()
 	m.query.Focus()
@@ -618,6 +720,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			}
 			return m.submit()
 		case "esc":
+			m.stopEdit()
 			m.input.Blur()
 			m.reply, m.focus = store.Message{}, onChat
 			m.settle()
@@ -656,7 +759,9 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		case "enter":
 			m.enter()
 		case "esc":
-			if m.archive {
+			if m.forward.ID != "" {
+				m.forward, m.focus = store.Message{}, onChat
+			} else if m.archive {
 				m.setArchive(false)
 			}
 		case "pgup":
@@ -732,19 +837,128 @@ func (m *model) openMenu(x, y int) {
 		first, _ := m.span(slices.IndexFunc(m.msgs, func(x store.Message) bool { return x.ID == m.sel }))
 		x, y = m.paneX()+6, max(first-m.top, 0)+2
 	}
-	items := []string{"Balas", "Salin", "Info pesan"}
-	if msg.Revoked {
-		items = items[2:]
-	}
-	m.popup = &popup{x: x, y: y, items: items, menu: true, msg: msg}
-	m.place()
+	m.show(x, y, 0, m.actions(x, y, msg)...)
 }
 
-// place menggeser popup supaya tidak keluar layar.
-func (m *model) place() {
-	p := m.popup
-	p.x = max(0, min(p.x, m.w-p.width()))
-	p.y = max(0, min(p.y, m.h-1-len(p.items)-2))
+// show membuka menu di x, y dengan baris ke-at tersorot, digeser supaya tidak keluar layar.
+func (m *model) show(x, y, at int, items ...item) {
+	p := &popup{items: items, menu: true, at: at}
+	p.x = max(0, min(x, m.w-p.width()))
+	p.y = max(0, min(y, m.h-1-len(p.items)-2))
+	m.popup = p
+}
+
+// actions menyusun menu satu pesan. x, y dipakai lagi untuk menu lanjutannya.
+func (m *model) actions(x, y int, msg store.Message) []item {
+	act := func(fn func() error) func() tea.Cmd {
+		return func() tea.Cmd { return m.perform("", fn) }
+	}
+	sub := func(at int, items ...item) func() tea.Cmd {
+		return func() tea.Cmd { m.show(x, y, at, items...); return nil }
+	}
+	chat, id, age := msg.Chat, msg.ID, time.Since(time.Unix(msg.TS, 0))
+	info := item{"Info pesan", func() tea.Cmd {
+		var lines []item
+		for _, s := range m.info(msg) {
+			lines = append(lines, item{label: s})
+		}
+		m.show(x, y, 0, lines...)
+		m.popup.menu = false
+		return nil
+	}}
+	copyIt := item{"Salin", func() tea.Cmd {
+		text := book.Clean(msg.Text)
+		if text == "" {
+			text = book.Body(msg)
+		}
+		m.copyText(text)
+		return nil
+	}}
+	forMe := item{"Hapus untuk gw saja", act(func() error { return m.Delete(chat, id, false) })}
+	cancel := item{label: "Batal"}
+	switch {
+	case msg.Revoked:
+		return []item{info, {"Hapus", sub(1, forMe, cancel)}}
+	case msg.FromMe && msg.Status == store.StatusPending:
+		return []item{info, copyIt}
+	case msg.FromMe && msg.Status == store.StatusFailed: // cuma ada di sini
+		return []item{info, copyIt, {"Hapus", forMe.run}}
+	}
+
+	var out []item
+	if opens(msg.Kind) {
+		label := "Buka"
+		if m.player != nil && m.player.id == id {
+			label = "Tutup"
+		}
+		out = append(out, item{label, func() tea.Cmd { return m.toggle(msg) }})
+	}
+	out = append(out, info, item{"Balas", func() tea.Cmd {
+		m.stopEdit()
+		m.reply = msg
+		m.startWriting()
+		m.settle()
+		return nil
+	}}, copyIt)
+	if opens(msg.Kind) || msg.Kind == "doc" {
+		out = append(out, item{"Simpan ke Downloads", func() tea.Cmd { return m.save(msg) }})
+	}
+	if msg.FromMe && msg.Kind == "text" && age < editWindow {
+		out = append(out, item{"Edit", func() tea.Cmd { m.startEdit(msg); return nil }})
+	}
+
+	var emojis []item
+	for _, e := range []string{"👍", "❤️", "😂", "😮", "😢", "🙏"} {
+		emojis = append(emojis, item{e, act(func() error { return m.React(chat, id, e) })})
+	}
+	if rs, err := m.DB.Reactions(chat, id); err == nil && slices.ContainsFunc(rs, func(r store.Reaction) bool { return r.Sender == m.Me }) {
+		emojis = append(emojis, item{"Cabut reaksi", act(func() error { return m.React(chat, id, "") })})
+	}
+	out = append(out, item{"React", sub(0, emojis...)}, item{"Teruskan", func() tea.Cmd {
+		m.stopEdit()
+		m.input.Blur()
+		m.forward, m.focus = msg, onList
+		return nil
+	}})
+
+	if msg.PinnedUntil > time.Now().Unix() {
+		out = append(out, item{"Lepas sematan", act(func() error { return m.Pin(chat, id, 0) })})
+	} else {
+		var spans []item
+		for _, d := range []int{1, 7, 30} {
+			label := fmt.Sprintf("%d hari", d)
+			if d == 1 {
+				label = "24 jam"
+			}
+			spans = append(spans, item{label, act(func() error { return m.Pin(chat, id, time.Duration(d)*24*time.Hour) })})
+		}
+		out = append(out, item{"Sematkan", sub(0, spans...)})
+	}
+	star := "Bintang"
+	if msg.Starred {
+		star = "Hapus bintang"
+	}
+	out = append(out, item{star, act(func() error { return m.Star(chat, id, !msg.Starred) })})
+
+	remove := []item{forMe, cancel}
+	if msg.FromMe && age < revokeWindow {
+		remove = slices.Insert(remove, 0, item{"Hapus untuk semua orang", act(func() error { return m.Delete(chat, id, true) })})
+	}
+	return append(out, item{"Hapus", sub(len(remove)-1, remove...)}) // yang tersorot Batal
+}
+
+// perform menjalankan satu aksi di belakang layar. text dikembalikan ke kotak tulis kalau gagal.
+func (m *model) perform(text string, fn func() error) tea.Cmd {
+	chat := m.chat
+	return func() tea.Msg { return doneMsg{err: fn(), chat: chat, text: text} }
+}
+
+func (m *model) confirmForward(to string) {
+	msg := m.forward
+	m.show(2, m.curIndex()-m.listTop+2, 0, item{"Teruskan ke " + ansi.Truncate(m.book.Name(to), 40, "…"), func() tea.Cmd {
+		m.forward, m.focus = store.Message{}, onChat
+		return m.perform("", func() error { return m.Forward(msg.Chat, msg.ID, to) })
+	}}, item{label: "Batal"})
 }
 
 func (m *model) popupKey(s string) tea.Cmd {
@@ -757,29 +971,18 @@ func (m *model) popupKey(s string) tea.Cmd {
 	case s == "k" || s == "up":
 		p.at = max(p.at-1, 0)
 	case s == "enter":
-		m.act(p.items[p.at])
+		return m.choose(p.at)
 	}
 	return nil
 }
 
-func (m *model) act(item string) {
-	p := m.popup
+func (m *model) choose(at int) tea.Cmd {
+	run := m.popup.items[at].run
 	m.popup = nil
-	switch item {
-	case "Balas":
-		m.reply = p.msg
-		m.startWriting()
-		m.settle()
-	case "Salin":
-		text := book.Clean(p.msg.Text)
-		if text == "" {
-			text = book.Body(p.msg)
-		}
-		m.copyText(text)
-	case "Info pesan":
-		m.popup = &popup{x: p.x, y: p.y, items: m.info(p.msg)}
-		m.place()
+	if run == nil {
+		return nil
 	}
+	return run()
 }
 
 func (m *model) copyText(s string) {
@@ -821,10 +1024,10 @@ func (m *model) cols(at int) (from, to int) {
 	if b.toLine < b.fromLine || b.toLine == b.fromLine && b.toCol < b.fromCol {
 		b = block{b.toLine, b.toCol, b.fromLine, b.fromCol}
 	}
-	if at < b.fromLine || at > b.toLine {
+	l := m.lines[at]
+	if at < b.fromLine || at > b.toLine || l.pic {
 		return 0, 0
 	}
-	l := m.lines[at]
 	from, to = l.pad, ansi.StringWidth(l.text)
 	if at == b.fromLine {
 		from = max(from, b.fromCol)
@@ -854,8 +1057,7 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 	if p := m.popup; p != nil {
 		at := e.Y - p.y - 1
 		if p.menu && e.Button == tea.MouseLeft && e.X >= p.x && e.X < p.x+p.width() && at >= 0 && at < len(p.items) {
-			m.act(p.items[at])
-			return nil
+			return m.choose(at)
 		}
 		m.popup = nil
 		if e.Button != tea.MouseRight {
@@ -874,6 +1076,7 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 		}
 		return nil
 	}
+	m.forward = store.Message{}
 	if m.searching {
 		if at := y + m.hitTop; e.Button == tea.MouseLeft && at < len(m.hits) {
 			m.jump(m.hits[at])
@@ -902,6 +1105,22 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 		m.focus = onChat
 		col := max(0, e.X-m.paneX()-1)
 		m.block = &block{at, col, at, col}
+	}
+	return nil
+}
+
+// release membuka file di pesan yang diklik, kecuali kliknya dipakai untuk memblok teks.
+func (m *model) release(e tea.MouseReleaseMsg) tea.Cmd {
+	if e.Button != tea.MouseLeft || m.block == nil || m.selecting() {
+		return nil
+	}
+	m.block = nil
+	x, ok := m.selected()
+	switch {
+	case ok && opens(x.Kind) && !x.Revoked:
+		return m.toggle(x)
+	case ok && x.Kind == "doc" && !x.Revoked:
+		m.notice = "Klik kanan lalu Simpan ke Downloads untuk mengambil file ini"
 	}
 	return nil
 }

@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"whatsli/internal/app"
 	"whatsli/internal/ipc"
+	"whatsli/internal/store"
 	"whatsli/internal/tui"
 	"whatsli/internal/wa"
 )
@@ -22,6 +26,12 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 		ctx := cmd.Context()
+		// Isinya cuma untuk selama TUI terbuka, jadi file dari pesan yang ditarik atau kedaluwarsa tidak tertinggal.
+		files := filepath.Join(dir, "media")
+		os.RemoveAll(files)
+		defer os.RemoveAll(files)
+		notifier := app.NewNotifier()
+		defer notifier.Close()
 		return tui.Run(ctx, tui.Backend{
 			DB:    c.DB,
 			Names: func() (map[string]string, error) { return c.Names(ctx) },
@@ -31,8 +41,27 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 			},
 			MarkRead: func(chat string) error { return c.MarkRead(ctx, chat, cfg.ReadReceipts) },
 			Online:   c.Online,
-		}, func(ctx context.Context, changed func()) error {
-			c.Changed = changed
+			Me:       c.Number() + "@s.whatsapp.net",
+			React:    func(chat, id, emoji string) error { return c.React(ctx, chat, id, emoji) },
+			Pin:      func(chat, id string, d time.Duration) error { return c.Pin(ctx, chat, id, d) },
+			Star:     func(chat, id string, on bool) error { return c.Star(ctx, chat, id, on) },
+			Edit:     func(chat, id, text string) error { return c.Edit(ctx, chat, id, text) },
+			Delete:   func(chat, id string, everyone bool) error { return c.Delete(ctx, chat, id, everyone) },
+			Forward:  func(chat, id, to string) error { return c.Forward(ctx, chat, id, to) },
+			Fetch: func(ctx context.Context, chat, id string) (string, error) {
+				path, _, err := c.Download(ctx, chat, id)
+				return path, err
+			},
+			SaveFile: func(chat, id string) (string, error) {
+				path, name, err := c.Download(ctx, chat, id)
+				if err != nil {
+					return "", err
+				}
+				return app.SaveToDownloads(path, name)
+			},
+			Notify: notifier.Show,
+		}, func(ctx context.Context, changed func(), incoming func(store.Message)) error {
+			c.Changed, c.Incoming = changed, incoming
 			l, err := serve(ctx, dir, c, nil)
 			if err != nil {
 				return err

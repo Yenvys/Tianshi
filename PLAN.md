@@ -2,7 +2,7 @@
 
 Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
 
-Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. Berikutnya M5.
+Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, dan notifikasi sudah selesai.
 
 ## 1. Tujuan
 
@@ -74,6 +74,7 @@ internal/wa/       adapter whatsmeow
 internal/store/    SQLite: migrasi, query, FTS
 internal/ipc/      server dan client socket
 internal/book/     nama kontak dan teks pesan yang aman ditampilkan
+internal/media/    mendekode foto, video, dan suara lewat ffmpeg
 internal/cli/      perintah Cobra
 internal/tui/      Bubble Tea
 ```
@@ -82,7 +83,8 @@ internal/tui/      Bubble Tea
 
 - `session.db`: kunci login. **Siapa pun yang menyalin file ini bisa memakai sesi WhatsApp-nya.** Jangan di-commit atau di-sync ke cloud.
 - `messages.db`: riwayat chat. Bisa dihapus tanpa login ulang, tapi riwayat lama belum tentu bisa ditarik lagi.
-- `wa.lock`, `wa.sock`, `config.json`, `media/`
+- `wa.lock`, `wa.sock`, `config.json`
+- `media/`: file yang dibuka selama TUI jalan. Dikosongkan saat TUI dibuka dan ditutup.
 
 ## 4. Skema `messages.db`
 
@@ -131,7 +133,7 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 - `j`/`k` gerak, `Enter` buka, `i` tulis, `Esc` kembali, `/` cari, `m` menu pesan, `G` ke pesan terbaru, `q` keluar.
 - Saat menulis: `Enter` kirim, `Shift+Enter` baris baru. Banyak terminal Windows membuang Shift-nya, jadi tombolnya juga ditanyakan langsung ke Windows. `Alt+Enter` ikut diterima karena VS Code sering diatur mengirim Shift+Enter dalam bentuk itu.
 - Jumlah pesan baru ada di sebelah nama chat, di Arsip, dan di judul tab.
-- Mouse: klik buka chat, scroll, klik kanan buka menu pesan, tarik untuk memblok teks lalu `Ctrl+Shift+C`.
+- Mouse: klik buka chat, klik foto/video/suara untuk membuka atau menutupnya, scroll, klik kanan buka menu pesan, tarik untuk memblok teks lalu `Ctrl+Shift+C`.
 - Pesan dikirim satu per satu supaya urutannya tidak tertukar. Yang gagal kembali ke kotak tulis.
 - Chat ditandai dibaca hanya kalau pesan terbarunya kelihatan dan jendelanya sedang aktif.
 - Lebar di bawah 80 kolom: satu panel saja.
@@ -149,7 +151,10 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 - SQLite: maksimal 2 koneksi per database. `cache_size` 2 MB per koneksi untuk `messages.db`, 512 KB untuk `session.db`. Dipasang lewat DSN (`_cache_size=`), karena `PRAGMA` biasa hanya kena ke satu koneksi di pool.
 - TUI memanggil `debug.FreeOSMemory()` 5 detik setelah kegiatan terakhir (21 MB jadi 17 MB).
 - `GOGC` dan `GOMEMLIMIT` dibiarkan default. Di benchmark, `GOGC=50` + `GOMEMLIMIT=30MiB` tidak menurunkan RAM idle, dan membuat CPU history sync bawaan naik sekitar 4x.
-- Media cuma di-download saat diminta, langsung ke disk.
+- Media cuma di-download saat diminta, langsung ke disk. Cuma satu yang terbuka sekaligus.
+- Dekode dikerjakan `ffmpeg` di proses terpisah, yang ikut mati saat whatsli berakhir. Isinya dari orang lain, jadi jenis filenya dibatasi dan `ffmpeg` tidak boleh membuka alamat lain.
+- Foto, stiker, dan video memakai Sixel kalau terminalnya mendukung, misalnya Windows Terminal. Selain itu, dan selalu di VS Code, digambar dengan blok warna.
+- Video Sixel ditulis langsung ke terminal dengan palet tetap, 15 gambar per detik. Lewat `tea.Image` menghabiskan lebih dari satu inti CPU.
 
 **CPU**
 - Tidak ada ticker saat idle: tanpa spinner, dan kedip kursor diserahkan ke terminal.
@@ -200,15 +205,17 @@ go build -tags sqlite_fts5 -ldflags "-s -w" -o bin/wa.exe ./cmd/wa
 - [x] Folder arsip terpisah seperti di HP. Chat arsip tetap di arsip walau ada pesan baru, tapi jumlah yang belum dibaca kelihatan dari luar
 - [x] Unread, status terkirim/dibaca, status koneksi
 - [x] Pencarian
-- [x] Mouse: klik, scroll, blok teks, menu klik kanan (Balas, Salin, Info pesan)
+- [x] Mouse: klik, scroll, blok teks, menu klik kanan
 
 **Selesai kalau:** bisa dipakai chat teks seharian dan target RAM/CPU masih tercapai.
 
 ### M5: Kelengkapan
 Urutan disesuaikan kebutuhan:
-- Media di chat: dibuka langsung di terminal. Foto digambar dengan blok warna (jalan di semua terminal), atau Sixel kalau terminalnya mendukung.
+- [x] Menu klik kanan lengkap: Info pesan, Balas, Salin, Edit, React, Teruskan, Sematkan, Bintang, Hapus. Perubahan dari HP juga diikuti.
+- [x] Media di chat: klik untuk membuka foto, stiker, video, dan suara langsung di terminal. Dokumen dan media lain bisa disimpan ke Downloads.
+- [x] Notifikasi Windows saat jendela whatsli tidak dilihat.
 - Halaman status di TUI: lihat, lalu bikin status teks, lalu foto/video.
-- Sisa menu klik kanan: React, Teruskan, Sematkan, Bintang, Hapus. Lalu edit pesan, kirim media, detail grup, notifikasi Windows.
+- Kirim media, detail grup.
 - Desain sendiri, menggantikan warna bawaan terminal.
 
 ## 9. Risiko
@@ -238,5 +245,7 @@ Urutan disesuaikan kebutuhan:
 | Tampil "online" saat TUI terbuka | Tidak. Setelah konek kirim `unavailable` sekali supaya nama tetap muncul di orang lain |
 | Login nomor lain saat riwayat lama masih ada | Ditolak sampai `wa logout` |
 | Dipakai sendiri atau dirilis | Sendiri dulu |
+| Notifikasi | Nama dan isi pesan, termasuk dari chat arsip, kecuali yang dibisukan di HP. Cuma saat jendela whatsli tidak dilihat |
+| Foto, video, suara | Baru di-download saat diklik. Butuh `ffmpeg` dan `ffplay` di PATH |
 
-**Masih terbuka, sebelum M5:** cara memutar video di terminal. Memutar penuh butuh `ffmpeg` dan memakan CPU, jadi berbenturan dengan prioritas utama.
+**Batas media lama:** WhatsApp menghapus file dari servernya setelah beberapa minggu. whatsli lalu meminta HP mengunggah ulang, tapi sering gagal karena HP sudah tidak punya filenya atau memakai kunci baru.

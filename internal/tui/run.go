@@ -6,11 +6,14 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"whatsli/internal/store"
 )
 
-// Run membuka layar sampai user keluar. sync jalan selama layar terbuka dan memanggil changed setiap ada yang baru.
+// Run membuka layar sampai user keluar. sync jalan selama layar terbuka dan memanggil changed setiap ada yang baru,
+// dan incoming untuk pesan yang perlu diberitahukan.
 // Kalau sync berhenti karena error, layarnya ikut ditutup.
-func Run(ctx context.Context, b Backend, sync func(ctx context.Context, changed func()) error) error {
+func Run(ctx context.Context, b Backend, sync func(ctx context.Context, changed func(), incoming func(store.Message)) error) error {
 	m, err := newModel(b)
 	if err != nil {
 		return err
@@ -42,13 +45,18 @@ func Run(ctx context.Context, b Backend, sync func(ctx context.Context, changed 
 			case dirty <- struct{}{}:
 			default:
 			}
-		})
+		}, func(x store.Message) { p.Send(incomingMsg(x)) })
 		synced <- err
 		if err != nil {
 			p.Quit()
 		}
 	}()
 	_, err = p.Run()
+	if last := m.player; last != nil {
+		m.stopPlayer()
+		for range last.out { // tunggu ffmpeg dan ffplay berhenti
+		}
+	}
 	cancel()
 	return errors.Join(<-synced, err)
 }

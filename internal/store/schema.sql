@@ -28,11 +28,19 @@ CREATE TABLE messages (
   expires_ts INTEGER NOT NULL DEFAULT 0,    -- 0 = tidak kedaluwarsa
   media      BLOB,                          -- protobuf pesannya, bukan isi filenya
   addr       TEXT NOT NULL DEFAULT '',      -- "chat pengirim" seperti di server, kalau beda dari dua kolom di atas
+  starred    INTEGER NOT NULL DEFAULT 0,
+  pinned_until INTEGER NOT NULL DEFAULT 0,  -- disematkan di dalam chat sampai waktu ini
   UNIQUE (chat_jid, sender_jid, id)
 );
 CREATE INDEX messages_page ON messages (chat_jid, ts DESC, rowid DESC);
 CREATE INDEX messages_id ON messages (chat_jid, id);
 CREATE INDEX messages_expiry ON messages (expires_ts) WHERE expires_ts > 0;
+
+-- Satu orang satu reaksi per pesan. Emoji kosong berarti sudah dicabut, disimpan supaya reaksi lama tidak muncul lagi.
+CREATE TABLE reactions (
+  chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, sender_jid TEXT NOT NULL, emoji TEXT NOT NULL, ts INTEGER NOT NULL,  -- milidetik
+  PRIMARY KEY (chat_jid, msg_id, sender_jid)
+) WITHOUT ROWID;
 
 CREATE VIRTUAL TABLE messages_fts USING fts5(
   text, content='messages', content_rowid='rowid', tokenize='unicode61'

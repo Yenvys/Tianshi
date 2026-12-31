@@ -74,7 +74,8 @@ func (db *DB) messages(where string, n int, args ...any) ([]Message, error) {
 }
 
 func (db *DB) page(where string, skip, n int, args ...any) ([]Message, error) {
-	rows, err := db.Query(`SELECT chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, edited_ts, revoked, expires_ts, addr
+	rows, err := db.Query(`SELECT chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, edited_ts, revoked, expires_ts, addr, starred, pinned_until,
+		coalesce((SELECT group_concat(emoji, ' ' ORDER BY ts) FROM reactions r WHERE r.chat_jid = messages.chat_jid AND r.msg_id = messages.id AND emoji <> ''), '')
 		FROM messages WHERE `+where+` AND (expires_ts = 0 OR expires_ts > ?) ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?`,
 		append(args, time.Now().Unix(), n, skip)...)
 	if err != nil {
@@ -84,7 +85,8 @@ func (db *DB) page(where string, skip, n int, args ...any) ([]Message, error) {
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Chat, &m.Sender, &m.ID, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Status, &m.EditedTS, &m.Revoked, &m.ExpiresTS, &m.Addr); err != nil {
+		if err := rows.Scan(&m.Chat, &m.Sender, &m.ID, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Status, &m.EditedTS, &m.Revoked, &m.ExpiresTS, &m.Addr,
+			&m.Starred, &m.PinnedUntil, &m.Reactions); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -114,6 +116,23 @@ func (db *DB) Get(chat, id string) (m Message, ok bool, err error) {
 	m = ms[0]
 	err = db.QueryRow(`SELECT media FROM messages WHERE chat_jid = ? AND sender_jid = ? AND id = ?`, m.Chat, m.Sender, m.ID).Scan(&m.Media)
 	return m, err == nil, err
+}
+
+// Reactions mengembalikan siapa saja yang memberi reaksi ke satu pesan.
+func (db *DB) Reactions(chat, id string) (out []Reaction, err error) {
+	rows, err := db.Query(`SELECT msg_id, sender_jid, emoji, ts FROM reactions WHERE chat_jid = ? AND msg_id = ? AND emoji <> '' ORDER BY ts`, chat, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r Reaction
+		if err := rows.Scan(&r.ID, &r.Sender, &r.Emoji, &r.TS); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // Newer menghitung pesan yang lebih baru dari ts, untuk melompat ke hasil pencarian.

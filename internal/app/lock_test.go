@@ -35,6 +35,7 @@ func TestWipe(t *testing.T) {
 	for _, f := range []string{"session.db", "session.db-wal", "messages.db", "history-1.tmp", "config.json"} {
 		os.WriteFile(filepath.Join(dir, f), nil, 0o600)
 	}
+	os.MkdirAll(filepath.Join(dir, "media", "isi"), 0o700)
 	if err := Wipe(dir); err != nil {
 		t.Fatal(err)
 	}

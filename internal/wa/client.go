@@ -27,6 +27,8 @@ var ErrNotLoggedIn = errors.New("belum login, jalankan `wa login` dulu")
 type Client struct {
 	DB      *store.DB
 	Changed func() // dipanggil setiap ada data baru atau koneksi berubah, isi sebelum Sync
+	// Incoming dipanggil untuk pesan orang lain yang baru saja dikirim, kecuali dari chat yang dibisukan. Isi sebelum Sync.
+	Incoming func(store.Message)
 
 	dir     string
 	log     waLog.Logger
@@ -40,12 +42,13 @@ type Client struct {
 	synced     atomic.Bool  // antrean pesan offline sudah habis
 	historyErr atomic.Bool  // history sync gagal diproses, dicoba lagi saat tersambung berikutnya
 	lastEvent  atomic.Int64 // unix nano
+	retries    sync.Map     // ID pesan -> chan *events.MediaRetry
 }
 
 // Open membuka session.db dan messages.db di dir tanpa terhubung ke WhatsApp.
 // Log ditulis ke out: error saja, atau semuanya kalau debug.
 func Open(ctx context.Context, dir string, out io.Writer, debug bool) (*Client, error) {
-	c := &Client{dir: dir, log: &logger{out: out, debug: debug, name: "wa"}, Changed: func() {}, kick: make(chan struct{}, 1), fatal: make(chan error, 1)}
+	c := &Client{dir: dir, log: &logger{out: out, debug: debug, name: "wa"}, Changed: func() {}, Incoming: func(store.Message) {}, kick: make(chan struct{}, 1), fatal: make(chan error, 1)}
 
 	var err error
 	if c.DB, err = store.Open(filepath.Join(dir, "messages.db")); err != nil {
@@ -277,6 +280,17 @@ func (c *Client) handle(evt any) bool {
 		err = c.DB.SetArchived(c.canon(e.JID), e.Action.GetArchived())
 	case *events.Pin:
 		err = c.DB.SetPinned(c.canon(e.JID), e.Action.GetPinned())
+	case *events.Star:
+		err = c.DB.Star(c.canon(e.ChatJID), e.MessageID, e.Action.GetStarred())
+	case *events.DeleteForMe:
+		err = c.DB.Delete(c.canon(e.ChatJID), e.MessageID)
+	case *events.MediaRetry:
+		if ch, ok := c.retries.Load(e.MessageID); ok {
+			select {
+			case ch.(chan *events.MediaRetry) <- e:
+			default:
+			}
+		}
 	case *events.JoinedGroup:
 		err = c.DB.SetName(e.JID.String(), e.GroupInfo.Name)
 	case *events.GroupInfo:

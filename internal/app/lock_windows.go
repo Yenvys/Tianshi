@@ -48,10 +48,10 @@ func Lock(dir, who string) (release func(), err error) {
 func Wipe(dir string) error {
 	var errs []error
 	// session.db dulu: kalau berhenti di tengah, yang tersisa bukan kunci login.
-	for _, pattern := range []string{"session.db*", "messages.db*", "history-*.tmp", "wa.log"} {
+	for _, pattern := range []string{"session.db*", "messages.db*", "history-*.tmp", "wa.log", "media"} {
 		files, _ := filepath.Glob(filepath.Join(dir, pattern))
 		for _, f := range files {
-			errs = append(errs, os.Remove(f))
+			errs = append(errs, os.RemoveAll(f))
 		}
 	}
 	return errors.Join(errs...)

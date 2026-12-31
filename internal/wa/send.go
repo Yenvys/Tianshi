@@ -9,6 +9,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
 	"whatsli/internal/store"
@@ -17,53 +18,64 @@ import (
 // Send mengirim teks lewat koneksi yang sedang jalan dan mengembalikan ID pesannya.
 // replyTo adalah ID pesan di chat yang sama, atau kosong.
 func (c *Client) Send(ctx context.Context, chat, text, replyTo string) (string, error) {
-	to, err := types.ParseJID(chat)
-	if err != nil || !wanted(to) {
-		return "", fmt.Errorf("tujuan tidak valid: %q", chat)
-	}
 	if text == "" {
 		return "", errors.New("pesannya kosong")
 	}
-	if !c.wm.WaitForConnection(30 * time.Second) {
-		return "", errors.New("tidak bisa tersambung ke WhatsApp")
-	}
-	secs, known, err := c.DB.EphemeralSecs(chat)
+	to, secs, err := c.recipient(ctx, chat)
 	if err != nil {
 		return "", err
 	}
-	if !known && to.Server == types.DefaultUserServer {
-		found, err := c.wm.IsOnWhatsApp(ctx, []string{"+" + to.User})
-		if err != nil {
-			return "", fmt.Errorf("cek nomor %s: %w", to.User, err)
-		}
-		if len(found) == 0 || !found[0].IsIn {
-			return "", fmt.Errorf("nomor %s tidak terdaftar di WhatsApp", to.User)
-		}
-	}
-
-	msg := &waE2E.Message{Conversation: &text}
-	now := time.Now().Unix()
-	m := store.Message{
-		Chat: chat, Sender: c.canon(c.wm.Store.GetJID()), ID: c.wm.GenerateMessageID(),
-		FromMe: true, TS: now, Kind: "text", Text: text, Status: store.StatusPending,
-	}
-	info := &waE2E.ContextInfo{}
+	msg, info := &waE2E.Message{Conversation: &text}, &waE2E.ContextInfo{}
 	if replyTo != "" {
 		quoted, ok, err := c.DB.Get(chat, replyTo)
 		if err != nil {
 			return "", err
 		}
 		if !ok || quoted.Revoked {
-			return "", errors.New("pesan yang mau dibalas sudah tidak ada")
+			return "", errGone
 		}
-		info, m.QuotedID = quote(quoted), replyTo
+		info = quote(quoted)
 	}
 	if secs > 0 { // chat ini memakai pesan sementara, jadi pesan kita ikut timernya
-		info.Expiration, m.ExpiresTS = proto.Uint32(uint32(secs)), now+secs
+		info.Expiration = proto.Uint32(uint32(secs))
 	}
 	if replyTo != "" || secs > 0 {
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: info}}
 	}
+	return c.post(ctx, to, chat, msg)
+}
+
+// recipient memeriksa tujuan dan menunggu koneksi. secs adalah timer pesan sementara di chat itu.
+func (c *Client) recipient(ctx context.Context, chat string) (to types.JID, secs int64, err error) {
+	to, err = types.ParseJID(chat)
+	if err != nil || !wanted(to) {
+		return to, 0, fmt.Errorf("tujuan tidak valid: %q", chat)
+	}
+	if !c.wm.WaitForConnection(30 * time.Second) {
+		return to, 0, errors.New("tidak bisa tersambung ke WhatsApp")
+	}
+	secs, known, err := c.DB.EphemeralSecs(chat)
+	if err != nil {
+		return to, 0, err
+	}
+	if !known && to.Server == types.DefaultUserServer {
+		found, err := c.wm.IsOnWhatsApp(ctx, []string{"+" + to.User})
+		if err != nil {
+			return to, 0, fmt.Errorf("cek nomor %s: %w", to.User, err)
+		}
+		if len(found) == 0 || !found[0].IsIn {
+			return to, 0, fmt.Errorf("nomor %s tidak terdaftar di WhatsApp", to.User)
+		}
+	}
+	return to, secs, nil
+}
+
+// post menyimpan msg sebagai pesan kita, mengirimnya, lalu mencatat hasilnya.
+func (c *Client) post(ctx context.Context, to types.JID, chat string, msg *waE2E.Message) (string, error) {
+	now := time.Now()
+	m, _ := c.convert(&events.Message{Message: msg, Info: types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: to, Sender: c.wm.Store.GetJID(), IsFromMe: true}, ID: c.wm.GenerateMessageID(), Timestamp: now}})
+	m.Chat, m.Addr, m.Status = chat, "", store.StatusPending
 	if err := c.DB.Save(m); err != nil {
 		return "", err
 	}

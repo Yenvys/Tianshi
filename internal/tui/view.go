@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ var (
 	red     = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	green   = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	blue    = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
+	yellow  = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	cyan    = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
 )
 
@@ -30,6 +32,7 @@ type line struct {
 	msg  int // indeks di msgs, -1 untuk garis tanggal
 	pad  int // lebar indentasi di baris lanjutan
 	text string
+	pic  bool // tempat gambar, lihat media.go
 }
 
 func (m *model) wide() bool { return m.w >= 80 }
@@ -43,10 +46,15 @@ func (m *model) paneX() int {
 
 func (m *model) paneW() int { return m.w - m.paneX() }
 
+// paneShown: isi chat sedang kelihatan di layar.
+func (m *model) paneShown() bool {
+	return m.chat != "" && !m.searching && (m.wide() || m.focus != onList) && m.bodyH() > 0
+}
+
 // bodyH adalah tinggi isi chat: layar dikurangi judul, garis, kotak tulis, dan baris status.
 func (m *model) bodyH() int {
 	h := m.h - 3 - m.input.Height()
-	if m.reply.ID != "" {
+	if m.reply.ID != "" || m.editing.ID != "" {
 		h--
 	}
 	return max(0, h)
@@ -72,12 +80,15 @@ func (m *model) anchor(at int) anchor {
 func (m *model) layout(a anchor) {
 	m.lines, m.block = m.lines[:0], nil
 	w := max(1, m.paneW()-2)
+	if p := m.player; p != nil && !slices.ContainsFunc(m.msgs, func(x store.Message) bool { return x.ID == p.id && !x.Revoked }) {
+		m.stopPlayer() // pesannya sudah hilang atau jauh di luar layar
+	}
 	day := ""
 	for i, x := range m.msgs {
 		t := time.Unix(x.TS, 0)
 		if d := date(t); d != day {
 			day = d
-			m.lines = append(m.lines, line{-1, 0, faint.Render(ansi.Truncate("── "+d+" ──", w, ""))})
+			m.lines = append(m.lines, line{msg: -1, text: faint.Render(ansi.Truncate("── "+d+" ──", w, ""))})
 		}
 		if x.ID == a.id {
 			m.top = len(m.lines) + a.off - a.row
@@ -113,12 +124,15 @@ func (m *model) render(x store.Message, t time.Time, w int) []line {
 	} else {
 		body = append(body, strings.Split(ansi.Wrap(text, limit, ""), "\n")...)
 	}
-	if s := tick(x); s != "" {
+	if s := marks(x); s != "" {
 		if last := len(body) - 1; ansi.StringWidth(body[last])+1+ansi.StringWidth(s) <= limit {
 			body[last] += " " + s
 		} else {
 			body = append(body, ansi.Truncate(s, limit, ""))
 		}
+	}
+	if x.Reactions != "" {
+		body = append(body, ansi.Truncate(tally(x.Reactions), limit, "…"))
 	}
 	for i, s := range body {
 		if i == 0 && head != "" {
@@ -126,6 +140,9 @@ func (m *model) render(x store.Message, t time.Time, w int) []line {
 		} else {
 			out = append(out, line{pad: pad, text: strings.Repeat(" ", pad) + s})
 		}
+	}
+	if m.player != nil && m.player.id == x.ID {
+		out = append(out, m.player.slot()...)
 	}
 	return out
 }
@@ -140,6 +157,37 @@ func (m *model) quoted(x store.Message) string {
 		return m.book.Sender(q) + ": " + oneLine(book.Body(q))
 	}
 	return "pesan yang tidak tersimpan"
+}
+
+// marks adalah tanda di ujung pesan: bintang, sematan, lalu centang.
+func marks(x store.Message) string {
+	var out []string
+	if x.Starred {
+		out = append(out, yellow.Render("★"))
+	}
+	if x.PinnedUntil > time.Now().Unix() {
+		out = append(out, faint.Render("[disematkan]"))
+	}
+	if s := tick(x); s != "" {
+		out = append(out, s)
+	}
+	return strings.Join(out, " ")
+}
+
+// tally menggabungkan reaksi yang sama: "👍 👍 😂" jadi "👍 2  😂".
+func tally(s string) string {
+	count, order := map[string]int{}, []string{}
+	for _, e := range strings.Fields(book.Clean(s)) {
+		if count[e]++; count[e] == 1 {
+			order = append(order, e)
+		}
+	}
+	for i, e := range order {
+		if count[e] > 1 {
+			order[i] = fmt.Sprint(e, " ", count[e])
+		}
+	}
+	return strings.Join(order, "  ")
 }
 
 func tick(x store.Message) string {
@@ -186,7 +234,12 @@ func (m *model) info(x store.Message) []string {
 	if x.ExpiresTS > 0 {
 		out = append(out, "Hilang  "+stamp(x.ExpiresTS))
 	}
-	return append(out, "ID      "+oneLine(book.Clean(x.ID)))
+	out = append(out, "ID      "+oneLine(book.Clean(x.ID)))
+	reactions, _ := m.DB.Reactions(x.Chat, x.ID)
+	for _, r := range reactions {
+		out = append(out, oneLine(book.Clean(r.Emoji))+" "+m.book.Name(r.Sender))
+	}
+	return out
 }
 
 // --- layar
@@ -225,6 +278,7 @@ func (m *model) View() tea.View {
 	}
 	v.Content = strings.Join(lines, "\n")
 	v.Cursor = m.cursor()
+	v.Images = m.pictures()
 	return v
 }
 
@@ -339,6 +393,9 @@ func (m *model) viewPane() []string {
 	if m.reply.ID != "" {
 		put(y, cyan.Render(ansi.Truncate(" Balas "+m.book.Sender(m.reply)+": "+oneLine(book.Body(m.reply)), w, "…")))
 		y++
+	} else if m.editing.ID != "" {
+		put(y, cyan.Render(ansi.Truncate(" Edit: "+oneLine(m.editing.Text), w, "…")))
+		y++
 	}
 	for i, s := range strings.Split(m.input.View(), "\n") {
 		mark := "  "
@@ -373,6 +430,9 @@ func (m *model) viewStatus() string {
 		onQuery: "Enter cari  Esc batal",
 		onHits:  "j/k pilih  Enter buka  / cari lagi  Esc tutup",
 	}[m.focus])
+	if m.forward.ID != "" {
+		help = bold.Render("Pilih tujuan  Enter teruskan  Esc batal")
+	}
 	if m.notice != "" {
 		help = bold.Render(m.notice)
 	}
@@ -382,7 +442,7 @@ func (m *model) viewStatus() string {
 func (p *popup) width() int {
 	w := 0
 	for _, s := range p.items {
-		w = max(w, ansi.StringWidth(s))
+		w = max(w, ansi.StringWidth(s.label))
 	}
 	return w + 4
 }
@@ -395,8 +455,8 @@ func (p *popup) draw(lines []string, w int) {
 	}
 	bar := strings.Repeat("─", inner+2)
 	box := []string{"┌" + bar + "┐"}
-	for i, s := range p.items {
-		s = " " + fit(s, inner) + " "
+	for i, it := range p.items {
+		s := " " + fit(it.label, inner) + " "
 		if p.menu && i == p.at {
 			s = reverse.Render(s)
 		}

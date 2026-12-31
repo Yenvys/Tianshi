@@ -196,6 +196,7 @@ func (c *Client) feed(ctx context.Context, raw []byte) error {
 			chat.Name = conv.GetName()
 		}
 		msgs := make([]store.Message, 0, len(conv.GetMessages()))
+		var reactions []store.Reaction
 		var bad error
 		for _, hm := range conv.GetMessages() {
 			e, err := c.wm.ParseWebMessage(jid, hm.GetMessage())
@@ -204,14 +205,24 @@ func (c *Client) feed(ctx context.Context, raw []byte) error {
 				continue
 			}
 			if m, ok := c.convert(e); ok {
+				m.Starred = hm.GetMessage().GetStarred()
 				msgs = append(msgs, m)
+			}
+			for _, r := range hm.GetMessage().GetReactions() {
+				from := jid // di chat pribadi pengirimnya tidak ditulis
+				if r.GetKey().GetFromMe() {
+					from = c.wm.Store.GetJID()
+				} else if p, err := types.ParseJID(r.GetKey().GetParticipant()); err == nil && !p.IsEmpty() {
+					from = p
+				}
+				reactions = append(reactions, store.Reaction{ID: e.Info.ID, Sender: c.canon(from), Emoji: r.GetText(), TS: r.GetSenderTimestampMS()})
 			}
 		}
 		if bad != nil {
 			c.log.Errorf("Ada pesan riwayat di %s yang tidak bisa dibaca: %v", chat.JID, bad)
 		}
 		c.log.Debugf("Riwayat %s: %d dari %d disimpan, sisanya bukan isi chat", chat.JID, len(msgs), len(conv.GetMessages()))
-		if err := c.DB.SaveHistory(chat, msgs); err != nil {
+		if err := c.DB.SaveHistory(chat, msgs, reactions); err != nil {
 			return err
 		}
 	}

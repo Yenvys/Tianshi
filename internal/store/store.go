@@ -14,7 +14,19 @@ import (
 //go:embed schema.sql
 var schema string
 
-const version = 2
+const version = 3
+
+// upgrades[n] menaikkan database versi n ke n+1.
+var upgrades = map[int]string{
+	1: `ALTER TABLE messages ADD COLUMN addr TEXT NOT NULL DEFAULT '';
+		CREATE INDEX messages_id ON messages (chat_jid, id)`,
+	2: `ALTER TABLE messages ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;
+		ALTER TABLE messages ADD COLUMN pinned_until INTEGER NOT NULL DEFAULT 0;
+		CREATE TABLE reactions (
+			chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, sender_jid TEXT NOT NULL, emoji TEXT NOT NULL, ts INTEGER NOT NULL,
+			PRIMARY KEY (chat_jid, msg_id, sender_jid)
+		) WITHOUT ROWID`,
+}
 
 type DB struct{ *sql.DB }
 
@@ -41,6 +53,15 @@ type Message struct {
 	ExpiresTS        int64  // 0 = tidak kedaluwarsa
 	Media            []byte // cuma diisi oleh Get
 	Addr             string // alamat asli di server, kosong kalau sama dengan Chat dan Sender
+	Starred          bool
+	PinnedUntil      int64  // 0 = tidak disematkan
+	Reactions        string // semua emoji, dipisah spasi. Diisi saat membaca saja
+}
+
+// Reaction adalah reaksi satu orang ke satu pesan. Emoji kosong berarti dicabut.
+type Reaction struct {
+	ID, Sender, Emoji string
+	TS                int64 // milidetik
 }
 
 // OpenSQLite dipakai juga untuk session.db. Setelan ada di DSN supaya kena ke semua koneksi di pool.
@@ -73,18 +94,24 @@ func (db *DB) migrate() error {
 		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
 			return err
 		}
-		switch v {
-		case version:
+		switch {
+		case v == version:
 			return nil
-		case 0:
-			_, err := tx.Exec(schema + fmt.Sprintf(`; PRAGMA user_version = %d`, version))
-			return err
-		case 1:
-			_, err := tx.Exec(`ALTER TABLE messages ADD COLUMN addr TEXT NOT NULL DEFAULT '';
-				CREATE INDEX messages_id ON messages (chat_jid, id); PRAGMA user_version = 2`)
-			return err
+		case v == 0:
+			if _, err := tx.Exec(schema); err != nil {
+				return err
+			}
+		case v < 0 || v > version:
+			return fmt.Errorf("versi database %d tidak dikenal (whatsli ini memakai versi %d)", v, version)
+		default:
+			for ; v < version; v++ {
+				if _, err := tx.Exec(upgrades[v]); err != nil {
+					return err
+				}
+			}
 		}
-		return fmt.Errorf("versi database %d tidak dikenal (whatsli ini memakai versi %d)", v, version)
+		_, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, version))
+		return err
 	})
 }
 
@@ -102,9 +129,9 @@ func (db *DB) tx(fn func(*sql.Tx) error) error {
 
 // insert melewati pesan yang sudah ada dan melaporkan apakah pesannya baru.
 func insert(tx *sql.Tx, m Message) (bool, error) {
-	res, err := tx.Exec(`INSERT INTO messages (chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, expires_ts, media, addr)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (chat_jid, sender_jid, id) DO NOTHING`,
-		m.Chat, m.Sender, m.ID, m.FromMe, m.TS, m.Kind, m.Text, m.QuotedID, m.Status, m.ExpiresTS, m.Media, m.Addr)
+	res, err := tx.Exec(`INSERT INTO messages (chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, expires_ts, media, addr, starred)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (chat_jid, sender_jid, id) DO NOTHING`,
+		m.Chat, m.Sender, m.ID, m.FromMe, m.TS, m.Kind, m.Text, m.QuotedID, m.Status, m.ExpiresTS, m.Media, m.Addr, m.Starred)
 	if err != nil {
 		return false, err
 	}
@@ -137,7 +164,7 @@ func (db *DB) Save(m Message) error {
 
 // SaveHistory menyimpan satu chat dari history sync. Unread chat yang sudah ada tidak ditimpa,
 // karena pesan langsung bisa datang lebih dulu.
-func (db *DB) SaveHistory(c Chat, msgs []Message) error {
+func (db *DB) SaveHistory(c Chat, msgs []Message, reactions []Reaction) error {
 	return db.tx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO chats (jid, name, unread, pinned, archived, muted_until, ephemeral_secs) VALUES (?,?,?,?,?,?,?)
 			ON CONFLICT (jid) DO UPDATE SET name = coalesce(nullif(excluded.name, ''), name), pinned = excluded.pinned,
@@ -150,7 +177,44 @@ func (db *DB) SaveHistory(c Chat, msgs []Message) error {
 				return err
 			}
 		}
+		for _, r := range reactions {
+			if err := react(tx, c.JID, r); err != nil {
+				return err
+			}
+		}
 		return nil
+	})
+}
+
+func react(ex interface {
+	Exec(string, ...any) (sql.Result, error)
+}, chat string, r Reaction) error {
+	_, err := ex.Exec(`INSERT INTO reactions VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts
+		WHERE excluded.ts >= ts`, chat, r.ID, r.Sender, r.Emoji, r.TS)
+	return err
+}
+
+func (db *DB) React(chat string, r Reaction) error { return react(db, chat, r) }
+
+func (db *DB) Star(chat, id string, on bool) error {
+	_, err := db.Exec(`UPDATE messages SET starred = ? WHERE chat_jid = ? AND id = ?`, on, chat, id)
+	return err
+}
+
+// Pin menyematkan pesan di dalam chat sampai until, atau melepasnya kalau until 0.
+func (db *DB) Pin(chat, id string, until int64) error {
+	_, err := db.Exec(`UPDATE messages SET pinned_until = ? WHERE chat_jid = ? AND id = ?`, until, chat, id)
+	return err
+}
+
+// Delete menghapus satu pesan dari riwayat lokal.
+func (db *DB) Delete(chat, id string) error {
+	return db.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM messages WHERE chat_jid = ? AND id = ?`, chat, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM reactions WHERE chat_jid = ? AND msg_id = ?`, chat, id)
+		return err
 	})
 }
 
@@ -163,9 +227,18 @@ func (db *DB) Edit(chat, sender, id, text string, ts int64) error {
 
 // Revoke mengosongkan isi pesan yang ditarik.
 func (db *DB) Revoke(chat, sender, id string) error {
-	_, err := db.Exec(`UPDATE messages SET revoked = 1, text = '', media = NULL WHERE chat_jid = ? AND sender_jid = ? AND id = ?`,
-		chat, sender, id)
-	return err
+	return db.tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE messages SET revoked = 1, text = '', media = NULL, pinned_until = 0 WHERE chat_jid = ? AND sender_jid = ? AND id = ?`,
+			chat, sender, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM reactions WHERE chat_jid = ? AND msg_id = ?`, chat, id)
+		return err
+	})
 }
 
 func (db *DB) MarkRead(chat string) error {
@@ -195,8 +268,15 @@ func (db *DB) SetEphemeral(chat string, secs int64) error {
 }
 
 func (db *DB) PurgeExpired() error {
-	_, err := db.Exec(`DELETE FROM messages WHERE expires_ts > 0 AND expires_ts <= ?`, time.Now().Unix())
-	return err
+	now := time.Now().Unix()
+	return db.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM reactions WHERE (chat_jid, msg_id) IN
+			(SELECT chat_jid, id FROM messages WHERE expires_ts > 0 AND expires_ts <= ?)`, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM messages WHERE expires_ts > 0 AND expires_ts <= ?`, now)
+		return err
+	})
 }
 
 // LIDs mengembalikan semua LID yang masih dipakai sebagai chat atau pengirim.
@@ -229,6 +309,8 @@ func (db *DB) MergeJID(old, new string) error {
 			{`UPDATE OR IGNORE messages SET chat_jid = ? WHERE chat_jid = ?`, []any{new, old}},
 			{`UPDATE OR IGNORE messages SET sender_jid = ? WHERE sender_jid = ?`, []any{new, old}},
 			{`DELETE FROM messages WHERE sender_jid = ?`, []any{old}},
+			{`UPDATE OR REPLACE reactions SET chat_jid = ? WHERE chat_jid = ?`, []any{new, old}},
+			{`UPDATE OR REPLACE reactions SET sender_jid = ? WHERE sender_jid = ?`, []any{new, old}},
 			{`DELETE FROM chats WHERE jid = ?`, []any{old}},
 		} {
 			if _, err := tx.Exec(s.q, s.args...); err != nil {
