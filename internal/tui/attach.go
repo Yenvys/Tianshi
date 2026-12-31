@@ -122,7 +122,7 @@ func (m *model) askFile(caption string) {
 }
 
 // ask membuka pilihan tepat di atas kotak tulis, supaya yang mau dikirim tetap kelihatan.
-func (m *model) ask(items ...item) { m.show(m.paneX()+2, m.bodyH()-len(items)-1, 0, items...) }
+func (m *model) ask(items ...item) { m.show(m.paneX()+2, m.sy(m.bodyH())-len(items)-1, 0, items...) }
 
 // hint menyesuaikan petunjuk di kotak tulis yang kosong.
 func (m *model) hint() {

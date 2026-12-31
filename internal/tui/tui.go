@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -34,22 +35,36 @@ const (
 	// Batas dari WhatsApp. Lewat dari ini perubahannya diabaikan oleh penerima.
 	editWindow   = 15 * time.Minute
 	revokeWindow = 60 * time.Hour
-	rowArsip     = "arsip" // baris daftar yang bukan chat
-	rowBack      = "kembali"
-	rowStatus    = "status"
-	rowSeen      = "lihat"
+
+	// Halaman di menu kiri. Daftar chat adalah yang kosong.
+	rowStatus  = "status"
+	rowArsip   = "arsip" // dibuka dari baris di daftar chat, bukan dari menunya
+	rowGrup    = "grup"
+	rowKontak  = "kontak"
+	rowSetelan = "setelan"
+	rowTentang = "tentang"
+	rowKeluar  = "keluar"
+
+	rowSeen     = "lihat" // baris daftar yang bukan chat
+	rowReceipts = "centang"
+	rowPhoto    = "foto"
+	rowName     = "nama"
+	rowInfo     = "info"
 )
 
 type Backend struct {
 	DB       *store.DB
 	Names    func() (map[string]string, error)
 	Send     func(chat, text, replyTo string) error
-	MarkRead func(chat string, notify bool) error // notify: orangnya diberi tahu
+	MarkRead func(chat, upto string, notify bool) error // upto: pesan terakhir yang dilihat, kosong berarti semua. notify: orangnya diberi tahu
 	Online   func() bool
 
 	Receipts bool                // orang tahu kalau pesannya kita baca
 	Seen     bool                // orang tahu kalau statusnya kita lihat
 	SetSeen  func(on bool) error // menyimpan pilihan Seen
+
+	SetReceipts func(on bool) error
+	Version     string
 
 	Me      string // JID kita sendiri
 	React   func(chat, id, emoji string) error
@@ -67,9 +82,15 @@ type Backend struct {
 	SetMember func(chat, who string, in bool) error // who: Addr dari anggota, atau JID orang yang mau ditambahkan
 	Leave     func(chat string) error
 
-	Fetch    func(ctx context.Context, chat, id string) (path string, err error) // mengunduh file di satu pesan
-	SaveFile func(chat, id string) (path string, err error)                      // menyimpannya ke folder Downloads
+	Media    func(chat, id string) (store.Media, error)                                    // keterangan filenya, tanpa mengunduh
+	Fetch    func(ctx context.Context, chat, id string, ask bool) (path string, err error) // mengunduh file di satu pesan. ask: boleh minta ke HP kalau sudah hilang dari server
+	SaveFile func(chat, id string) (path string, err error)                                // menyimpannya ke folder Downloads
 	Notify   func(title, body string)
+
+	Avatar   func(ctx context.Context, jid string, full bool) (path string, err error) // foto profil, kosong kalau tidak ada
+	SetName  func(name string) error
+	SetInfo  func(text string) error
+	SetPhoto func(path string) error // kosong berarti dihapus
 }
 
 type (
@@ -102,8 +123,11 @@ const (
 
 type row struct {
 	id, name, when string
+	text           string // baris kedua
 	unread         int
 	pinned         bool
+	face           string // JID yang foto profilnya dipasang, kosong kalau barisnya bukan orang atau grup
+	ring           int    // jumlah status, digambar sebagai cincin di sekeliling fotonya
 }
 
 type item struct {
@@ -129,6 +153,7 @@ type model struct {
 	book   book.Book
 	online bool
 	w, h   int
+	full   int // tinggi layar, m.h dikurangi bingkai
 	focus  focus
 	popup  *popup
 	notice string
@@ -136,8 +161,9 @@ type model struct {
 	rows    []row
 	cur     string // baris yang ditunjuk
 	listTop int
-	folder  string       // halaman yang tampil di daftar: rowArsip, rowStatus, atau kosong untuk daftar chat
-	stories []store.Chat // orang yang punya status
+	folder  string         // halaman menu kiri yang tampil di daftar
+	counts  map[string]int // yang belum dibaca per halaman
+	stories []store.Chat   // orang yang punya status
 
 	chat    string
 	msgs    []store.Message
@@ -150,16 +176,35 @@ type model struct {
 	player  *player
 	painted image.Rectangle // video yang sedang tergambar langsung di layar
 
+	pics     map[string]*pic // gambar di chat yang terbuka, menurut ID pesannya
+	picCtx   context.Context // selesai waktu pindah chat
+	stopPics context.CancelFunc
+	loading  int // unduhan yang sedang jalan
+	loaders  sync.WaitGroup
+
+	faces  map[string]*face       // foto profil, menurut JID
+	tiles  map[string]image.Image // yang sudah dibulatkan, lihat tile
+	facing bool                   // satu foto profil sedang diambil
+	self   *store.About           // profil kita sendiri, nil kalau belum dimuat
+
+	shown  time.Duration // status yang terbuka sudah tampil selama ini
+	paused bool
+
 	frames       func(ctx context.Context, path string, fps, w, h int, show func(*image.NRGBA)) error
 	sound        func(ctx context.Context, path string) error
 	cellW, cellH int               // ukuran satu huruf dalam piksel
 	protocol     tea.ImageProtocol // cara terminalnya menggambar
 
-	input   textarea.Model
-	drafts  map[string]string
-	reply   store.Message // ID kosong berarti tidak membalas
-	attach  *attachment   // file yang mau dikirim
-	about   *about        // halaman detail yang menutupi isi chat
+	input  textarea.Model
+	drafts map[string]string
+	reply  store.Message // ID kosong berarti tidak membalas
+	attach *attachment   // file yang mau dikirim
+	about  *about        // halaman detail yang menutupi isi chat
+
+	question string // isian satu baris yang sedang terbuka di tempat judul, kosong kalau tidak ada
+	answer   func(string) tea.Cmd
+	before   focus // yang aktif sebelum isiannya dibuka
+
 	picking bool          // jendela pilih file sedang terbuka
 	editing store.Message // ID kosong berarti tidak mengedit. Selama mengedit, drafnya disimpan di drafts
 	forward store.Message // pesan yang sedang dipilihkan tujuannya
@@ -174,22 +219,19 @@ type model struct {
 	noHits    string
 
 	blurred bool
+	frame   int // nomor gambar ornamen yang bergerak
+	ticking bool
+	after   func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
 	marking bool
 	idle    *time.Timer // mengembalikan sisa memori ke Windows setelah kegiatan berhenti
 }
 
 func newModel(b Backend) (*model, error) {
 	m := &model{Backend: b, copy: clipboard.WriteAll, shift: shiftHeld, vscode: os.Getenv("TERM_PROGRAM") == "vscode", drafts: map[string]string{}, input: newInput(), query: newQuery(),
-		frames: media.Frames, sound: media.Sound, cellW: 10, cellH: 20, protocol: tea.ImageProtocolHalfBlocks, idle: time.AfterFunc(idleAfter, debug.FreeOSMemory)}
-	if err := m.refresh(); err != nil {
-		return nil, err
-	}
-	for _, r := range m.rows {
-		if m.cur = r.id; r.id != rowArsip && r.id != rowStatus {
-			break
-		}
-	}
-	return m, nil
+		frames: media.Frames, sound: media.Sound, cellW: 10, cellH: 20, protocol: tea.ImageProtocolHalfBlocks, idle: time.AfterFunc(idleAfter, debug.FreeOSMemory),
+		faces: map[string]*face{}, tiles: map[string]image.Image{}, after: tea.Tick}
+	m.forgetPics()
+	return m, m.refresh()
 }
 
 func newInput() textarea.Model {
@@ -201,7 +243,7 @@ func newInput() textarea.Model {
 	in.SetVirtualCursor(false) // kedipnya diurus terminal, jadi tidak ada timer
 	var s textarea.Styles
 	s.Focused.Placeholder, s.Blurred.Placeholder = faint, faint
-	s.Focused.Selection, s.Blurred.Selection = reverse, reverse
+	s.Focused.Selection, s.Blurred.Selection = pick, pick
 	s.Cursor.Blink = true
 	in.SetStyles(s)
 	return in
@@ -214,19 +256,31 @@ func newQuery() textinput.Model {
 	return q
 }
 
-func (m *model) Init() tea.Cmd { return tea.RequestImageSupport }
+func (m *model) Init() tea.Cmd { return tea.Batch(tea.RequestImageSupport, clock()) }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) { // yang rutin tidak dihitung sebagai kegiatan
+	case clockMsg:
+		m.retryFaces()
+		return m, tea.Batch(clock(), m.loadFace())
+	case tickMsg:
+		m.ticking = false
+		m.frame++
+		return m, tea.Batch(m.step(), m.mark(), m.wipe(), m.load(), m.tick())
+	}
 	m.idle.Reset(idleAfter)
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.w, m.h = msg.Width, msg.Height
+		m.resize(msg.Width, msg.Height)
 		m.popup = nil
 		m.write(nil)
 		m.layout(m.anchor(m.top))
 		m.layoutAbout()
 		m.reveal()
+		if m.about != nil {
+			cmd = m.loadPhoto()
+		}
 	case tea.FocusMsg:
 		m.blurred = false
 	case tea.BlurMsg:
@@ -255,6 +309,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.about != nil { // yang barusan diubah mungkin grupnya
 			cmd = m.loadAbout()
 		}
+		if m.folder == rowSetelan { // atau profil sendiri
+			m.setFace(m.Me, nil)
+			cmd = tea.Batch(cmd, m.loadSelf())
+		}
 	case aboutMsg:
 		m.showAbout(msg)
 	case tea.ImageSupportMsg:
@@ -262,6 +320,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.vscode { // di sini foto pernah kosong padahal blok warna muncul, dan fitur gambarnya memang mati secara bawaan
 			m.protocol = tea.ImageProtocolHalfBlocks
 		}
+		m.forgetPics() // ukuran gambarnya ikut berubah
+		m.layout(m.anchor(m.top))
+	case picMsg:
+		m.loaded(msg)
+	case faceMsg:
+		m.gotFace(msg)
+	case photoMsg:
+		m.gotPhoto(msg)
+	case selfMsg:
+		m.gotSelf(msg)
+	case photoPickedMsg:
+		m.photoPicked(msg)
 	case playMsg:
 		cmd = m.played(msg)
 	case pickedMsg:
@@ -291,7 +361,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	default:
 		cmd = m.write(msg)
 	}
-	return m, tea.Batch(cmd, m.mark(), m.wipe())
+	return m, tea.Batch(cmd, m.mark(), m.wipe(), m.load(), m.loadFace(), m.tick())
 }
 
 func (m *model) fail(err error) {
@@ -303,7 +373,10 @@ func (m *model) fail(err error) {
 // --- data
 
 func (m *model) refresh() (err error) {
-	m.online = m.Online()
+	was := m.online
+	if m.online = m.Online(); m.online && !was {
+		m.retryFaces()
+	}
 	if m.book, err = book.Open(m.DB, m.Names); err != nil {
 		return err
 	}
@@ -316,49 +389,60 @@ func (m *model) refresh() (err error) {
 
 func (m *model) buildRows() {
 	at := m.curIndex()
-	m.rows = m.rows[:0]
-	unread, any := 0, false
+	m.rows, m.counts = nil, map[string]int{}
+	archived := 0
+	for _, c := range m.stories {
+		m.counts[rowStatus] += c.Unread
+	}
 	for _, c := range m.book.Chats {
+		group := strings.HasSuffix(c.JID, "@g.us")
 		if c.Archived {
-			unread, any = unread+c.Unread, true
+			m.counts[rowArsip] += c.Unread
+			archived++
+		} else {
+			m.counts[""] += c.Unread
+		}
+		if m.folder == "" && !c.Archived || m.folder == rowArsip && c.Archived || m.folder == rowGrup && group {
+			m.rows = append(m.rows, row{id: c.JID, face: c.JID, name: m.book.Name(c.JID), when: short(c.LastTS), text: m.preview(c), unread: c.Unread, pinned: c.Pinned})
 		}
 	}
-	if m.folder == rowArsip && !any {
-		m.folder = ""
-	}
-	if m.folder != "" {
-		m.rows = append(m.rows, row{id: rowBack, name: "← Kembali"})
-	} else {
-		unseen := 0
+	switch m.folder {
+	case "":
+		if archived > 0 {
+			m.rows = slices.Insert(m.rows, 0, row{id: rowArsip, name: "Arsip", text: fmt.Sprintf("%d chat", archived), unread: m.counts[rowArsip]})
+		}
+	case rowKontak:
+		m.rows = m.contacts()
+	case rowSetelan:
+		m.rows = append(m.profileRows(), m.receiptsRow(), m.seenRow())
+	case rowStatus:
+		own := row{id: store.Story + m.Me, face: m.Me, name: "Status gw", text: "tulis atau lihat status sendiri"}
+		var fresh, seen []row
 		for _, c := range m.stories {
-			unseen += c.Unread
-		}
-		m.rows = append(m.rows, row{id: rowStatus, name: "Status", unread: unseen})
-		if any {
-			m.rows = append(m.rows, row{id: rowArsip, name: "Arsip", unread: unread})
-		}
-	}
-	if m.folder == rowStatus {
-		seen := "ketahuan"
-		if !m.Seen {
-			seen = "diam-diam"
-		}
-		m.rows = append(m.rows, row{id: rowSeen, name: "Kalau gw lihat: " + seen}, row{id: store.Story + m.Me, name: "Status gw"})
-		for _, c := range m.stories {
-			if c.JID == store.Story+m.Me {
-				m.rows[2].when = short(c.LastTS)
-			} else {
-				m.rows = append(m.rows, row{id: c.JID, name: m.book.Name(strings.TrimPrefix(c.JID, store.Story)), when: short(c.LastTS), unread: c.Unread})
+			if c.JID == own.id {
+				own.when, own.ring = short(c.LastTS), c.Count
+				continue
 			}
+			jid := strings.TrimPrefix(c.JID, store.Story)
+			r := row{id: c.JID, face: jid, ring: c.Count, name: m.book.Name(jid), when: short(c.LastTS), unread: c.Unread}
+			if r.text = fmt.Sprintf("%d status, sudah dilihat", c.Count); c.Unread == 0 {
+				seen = append(seen, r)
+				continue
+			}
+			r.text = fmt.Sprintf("%d status, %d baru", c.Count, c.Unread)
+			fresh = append(fresh, r)
 		}
+		m.rows = append(slices.Concat([]row{own}, fresh, seen), m.seenRow())
 	}
-	for _, c := range m.book.Chats {
-		if m.folder != rowStatus && c.Archived == (m.folder == rowArsip) {
-			m.rows = append(m.rows, row{c.JID, m.book.Name(c.JID), short(c.LastTS), c.Unread, c.Pinned})
+	if m.curIndex() >= 0 {
+		return
+	}
+	m.cur = ""
+	if len(m.rows) > 0 { // chat-nya pindah dari atau ke arsip
+		if at = max(at, 0); m.rows[0].id == rowArsip {
+			at = max(at, 1)
 		}
-	}
-	if m.curIndex() < 0 && len(m.rows) > 0 { // chat-nya pindah dari atau ke arsip
-		m.cur = m.rows[min(max(at, 0), len(m.rows)-1)].id
+		m.cur = m.rows[min(at, len(m.rows)-1)].id
 	}
 }
 
@@ -398,15 +482,15 @@ func (m *model) fetch(keep int) {
 
 // mark menandai chat dibaca hanya kalau pesan terbarunya benar-benar terlihat.
 func (m *model) mark() tea.Cmd {
-	if m.marking || m.blurred || !m.online || !m.follow || !m.paneShown() || m.unread() == 0 {
+	if m.marking || m.blurred || !m.online || !m.follow || !m.paneShown() || m.unread() == 0 || m.isStory() && !m.unseen() {
 		return nil
 	}
 	m.marking = true
-	chat, notify := m.chat, m.Receipts
-	if m.isStory() {
-		notify = m.Seen
+	chat, upto, notify := m.chat, "", m.Receipts
+	if m.isStory() { // cuma yang sudah tampil
+		upto, notify = m.sel, m.Seen
 	}
-	return func() tea.Msg { return markedMsg{m.MarkRead(chat, notify)} }
+	return func() tea.Msg { return markedMsg{m.MarkRead(chat, upto, notify)} }
 }
 
 // unread adalah jumlah pesan yang belum dibaca di chat yang terbuka.
@@ -435,21 +519,18 @@ func (m *model) move(n int) {
 }
 
 // reveal menggulir daftar supaya baris yang ditunjuk kelihatan.
-func (m *model) reveal() { m.listTop = follow(m.listTop, m.curIndex(), m.h-2, len(m.rows)) }
+func (m *model) reveal() { m.listTop = follow(m.listTop, m.curIndex(), m.listN(), len(m.rows)) }
 
 func follow(top, at, height, n int) int {
 	top = min(max(top, at-height+1), at)
 	return max(0, min(top, n-height))
 }
 
-// setFolder membuka satu halaman daftar. Kosong berarti kembali ke daftar chat.
+// setFolder membuka satu halaman daftar. Yang ditunjuk chat yang sedang terbuka, atau baris pertama.
 func (m *model) setFolder(name string) {
-	at := m.folder
-	if name != "" {
-		at = rowBack
-	}
-	m.folder, m.cur, m.listTop = name, at, 0
+	m.folder, m.rows, m.cur, m.listTop = name, nil, m.chat, 0
 	m.buildRows()
+	m.reveal()
 }
 
 func (m *model) toggleSeen() {
@@ -465,34 +546,42 @@ func (m *model) toggleSeen() {
 	m.buildRows()
 }
 
-func (m *model) enter() {
+func (m *model) enter() tea.Cmd {
 	switch m.cur {
 	case "":
 	case rowArsip:
-		m.setFolder(rowArsip)
-		m.move(1)
-	case rowStatus:
-		if m.forward.ID != "" {
-			m.notice = "Pesan tidak bisa diteruskan ke status"
-			return
+		return m.goTo(rowArsip, false)
+	case rowPhoto:
+		return m.photoMenu()
+	case rowName, rowInfo:
+		switch {
+		case m.self == nil: // belum termuat, jadi isi lamanya belum diketahui
+			return m.loadSelf()
+		case m.cur == rowName:
+			return m.askProfile("Nama", m.self.Name, maxName, m.SetName)
 		}
-		m.setFolder(rowStatus)
-		m.move(3) // orang pertama
+		return m.askProfile("Info", m.self.Text, maxInfo, m.SetInfo)
 	case rowSeen:
 		m.toggleSeen()
-	case rowBack:
-		m.setFolder("")
+	case rowReceipts:
+		if err := m.SetReceipts(!m.Receipts); err != nil {
+			m.fail(err)
+			return nil
+		}
+		m.Receipts = !m.Receipts
+		m.buildRows()
 	default:
 		if m.forward.ID != "" {
 			m.confirmForward(m.cur)
-			return
+			return nil
 		}
 		m.open(m.cur)
 	}
+	return nil
 }
 
 func (m *model) open(chat string) {
-	m.about = nil
+	m.about, m.question = nil, ""
 	m.stopSearch()
 	m.focus = onChat
 	m.input.Blur()
@@ -506,9 +595,20 @@ func (m *model) open(chat string) {
 	}
 	m.chat, m.msgs, m.lines, m.sel, m.reply = chat, nil, nil, "", store.Message{}
 	m.attach = nil // jangan sampai terkirim ke chat yang salah
+	m.forgetPics()
 	m.hint()
 	m.setInput(m.drafts[chat])
 	m.bottom()
+	if m.isStory() {
+		m.startStory()
+	}
+}
+
+// closeChat kembali ke layar yang kosong.
+func (m *model) closeChat() {
+	m.stopPlayer()
+	m.open("")
+	m.focus = onList
 }
 
 // --- isi chat
@@ -612,7 +712,7 @@ func (m *model) startWriting() {
 		m.notice = readOnly
 		return
 	}
-	m.about = nil
+	m.about, m.question = nil, ""
 	m.stopSearch()
 	m.forward = store.Message{}
 	m.focus = onInput
@@ -648,6 +748,10 @@ func (m *model) setInput(s string) {
 
 // settle dipanggil setelah ruang untuk isi chat berubah.
 func (m *model) settle() {
+	if m.isStory() { // disusun setinggi ruangnya
+		m.layoutStory()
+		return
+	}
 	if m.follow {
 		m.top = len(m.lines)
 	}
@@ -768,7 +872,7 @@ func (m *model) stopEdit() {
 // --- pencarian
 
 func (m *model) startSearch() {
-	m.about = nil
+	m.about, m.question = nil, ""
 	m.searching, m.hits, m.noHits, m.focus = true, nil, "", onQuery
 	m.forward = store.Message{}
 	m.input.Blur()
@@ -806,14 +910,13 @@ func (m *model) search() {
 
 // visit membuka chat dan menyorotnya di daftar, walau tempatnya di arsip. Chat baru belum ada di daftar.
 func (m *model) visit(chat string) {
-	if at := slices.IndexFunc(m.book.Chats, func(c store.Chat) bool { return c.JID == chat }); at >= 0 {
-		folder := ""
-		if m.book.Chats[at].Archived {
-			folder = rowArsip
-		}
-		if folder != m.folder {
+	listed := func() bool { return slices.ContainsFunc(m.rows, func(r row) bool { return r.id == chat }) }
+	for _, folder := range []string{"", rowArsip} {
+		if !listed() && slices.ContainsFunc(m.book.Chats, func(c store.Chat) bool { return c.JID == chat && c.Archived == (folder == rowArsip) }) {
 			m.setFolder(folder)
 		}
+	}
+	if listed() {
 		m.cur = chat
 		m.reveal()
 	}
@@ -887,13 +990,13 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case onQuery:
 		switch s {
 		case "enter":
-			if m.about != nil {
-				return m.about.submit(strings.TrimSpace(m.query.Value()))
+			if m.question != "" {
+				return m.answer(strings.TrimSpace(m.query.Value()))
 			}
 			m.search()
 			return nil
 		case "esc":
-			if m.about != nil {
+			if m.question != "" {
 				m.closePrompt()
 			} else {
 				m.stopSearch()
@@ -918,7 +1021,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case onList:
 		switch s {
 		case "enter":
-			m.enter()
+			return m.enter()
 		case "esc":
 			if m.forward.ID != "" {
 				m.forward, m.focus = store.Message{}, onChat
@@ -926,13 +1029,35 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 				m.setFolder("")
 			}
 		case "pgup":
-			m.move(2 - m.h)
+			m.move(-m.listN())
 		case "pgdown":
-			m.move(m.h - 2)
+			m.move(m.listN())
+		case "tab":
+			return m.turn(1)
+		case "shift+tab":
+			return m.turn(-1)
+		case "c":
+			return m.goTo(rowKontak, false)
+		case "s":
+			return m.goTo(rowSetelan, false)
 		default:
 			m.move(step)
 		}
 	case onChat:
+		if m.isStory() {
+			switch s {
+			case "left", "up", "k":
+				return m.turnStory(-1)
+			case "right", "down", "j":
+				return m.turnStory(1)
+			case "space":
+				m.pauseStory()
+				return nil
+			case "esc":
+				m.closeChat()
+				return nil
+			}
+		}
 		switch s {
 		case "esc":
 			m.focus = onList
@@ -1002,16 +1127,16 @@ func (m *model) openMenu(x, y int) {
 	}
 	if x < 0 {
 		first, _ := m.span(slices.IndexFunc(m.msgs, func(x store.Message) bool { return x.ID == m.sel }))
-		x, y = m.paneX()+6, max(first-m.top, 0)+2
+		x, y = m.paneX()+6, m.sy(max(first-m.top, 0)+2)
 	}
 	m.show(x, y, 0, m.actions(x, y, msg)...)
 }
 
-// show membuka menu di x, y dengan baris ke-at tersorot, digeser supaya tidak keluar layar.
+// show membuka menu di layar, di x, y dengan baris ke-at tersorot, digeser supaya tidak keluar layar.
 func (m *model) show(x, y, at int, items ...item) {
 	p := &popup{items: items, menu: true, at: at}
 	p.x = max(0, min(x, m.w-p.width()))
-	p.y = max(0, min(y, m.h-1-len(p.items)-2))
+	p.y = max(0, min(y, m.full-1-len(p.items)-2))
 	m.popup = p
 }
 
@@ -1053,7 +1178,7 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 	}
 
 	var out []item
-	if opens(msg.Kind) {
+	if opens(msg.Kind) && !m.isStory() { // status sudah tampil besar dan jalan sendiri
 		label := "Buka"
 		if m.player != nil && m.player.id == id {
 			label = "Tutup"
@@ -1095,7 +1220,7 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 	out = append(out, item{"React", sub(0, emojis...)}, item{"Teruskan", func() tea.Cmd {
 		m.stopEdit()
 		m.input.Blur()
-		if m.folder == rowStatus {
+		if m.folder == rowStatus || m.folder == rowSetelan {
 			m.setFolder("")
 		}
 		m.forward, m.focus = msg, onList
@@ -1136,7 +1261,7 @@ func (m *model) perform(text string, fn func() error) tea.Cmd {
 
 func (m *model) confirmForward(to string) {
 	msg := m.forward
-	m.show(2, m.curIndex()-m.listTop+2, 0, item{"Teruskan ke " + ansi.Truncate(m.book.Name(to), 40, "…"), func() tea.Cmd {
+	m.show(m.listX()+2, m.sy((m.curIndex()-m.listTop+1)*m.pitch()+1), 0, item{"Teruskan ke " + ansi.Truncate(m.book.Name(to), 40, "…"), func() tea.Cmd {
 		m.forward, m.focus = store.Message{}, onChat
 		return m.perform("", func() error { return m.Forward(msg.Chat, msg.ID, to) })
 	}}, item{label: "Batal"})
@@ -1194,7 +1319,7 @@ func (m *model) drag(e tea.MouseMotionMsg) {
 	if m.block == nil || e.Button != tea.MouseLeft {
 		return
 	}
-	y := min(max(e.Y-1, 0), m.bodyH()-1)
+	y := min(max(e.Y-m.sy(1), 0), m.bodyH()-1)
 	m.block.toLine = min(max(m.top+y, 0), len(m.lines)-1)
 	m.block.toCol = max(0, e.X-m.paneX()-1)
 }
@@ -1206,10 +1331,10 @@ func (m *model) cols(at int) (from, to int) {
 		b = block{b.toLine, b.toCol, b.fromLine, b.fromCol}
 	}
 	l := m.lines[at]
-	if at < b.fromLine || at > b.toLine || l.pic {
+	if at < b.fromLine || at > b.toLine || l.pic != nil || l.skip {
 		return 0, 0
 	}
-	from, to = l.pad, ansi.StringWidth(l.text)
+	from, to = l.pad, l.end
 	if at == b.fromLine {
 		from = max(from, b.fromCol)
 	}
@@ -1222,7 +1347,7 @@ func (m *model) cols(at int) (from, to int) {
 func (m *model) blocked() string {
 	var out []string
 	for i, l := range m.lines {
-		if i >= min(m.block.fromLine, m.block.toLine) && i <= max(m.block.fromLine, m.block.toLine) {
+		if i >= min(m.block.fromLine, m.block.toLine) && i <= max(m.block.fromLine, m.block.toLine) && l.pic == nil && !l.skip {
 			from, to := m.cols(i)
 			out = append(out, strings.TrimRight(ansi.Strip(ansi.Cut(l.text, from, to)), " "))
 		}
@@ -1233,7 +1358,8 @@ func (m *model) blocked() string {
 // --- mouse
 
 func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
-	m.notice = ""
+	leaving := m.leaving
+	m.notice, m.leaving = "", false
 	m.unblock()
 	if p := m.popup; p != nil {
 		at := e.Y - p.y - 1
@@ -1245,18 +1371,32 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 			return nil // klik di luar cuma menutup
 		}
 	}
-	y := e.Y - 1 // baris pertama judul
+	if e.X < m.railW() {
+		if e.Button == tea.MouseLeft {
+			return m.clickRail(e.Y, leaving)
+		}
+		return nil
+	}
+	y := m.cy(e.Y)
+	if y < 0 {
+		return nil
+	}
+	y-- // baris pertama judul
 	if y == -1 && e.Button == tea.MouseLeft && !m.overList(e.X) && !m.searching && m.focus != onQuery {
 		return m.openAbout()
 	}
-	if y < 0 || y >= m.h-2 {
+	if y < 0 {
+		if m.folder == rowArsip && e.Button == tea.MouseLeft && m.overList(e.X) {
+			m.setFolder("")
+		}
 		return nil
 	}
 	if m.overList(e.X) {
-		if at := y + m.listTop; e.Button == tea.MouseLeft && at < len(m.rows) {
+		if at := y/m.pitch() + m.listTop; y/m.pitch() < m.listN() && e.Button == tea.MouseLeft && at < len(m.rows) {
 			m.input.Blur()
+			m.closePrompt()
 			m.cur, m.focus = m.rows[at].id, onList
-			m.enter()
+			return m.enter()
 		}
 		return nil
 	}
@@ -1305,6 +1445,12 @@ func (m *model) release(e tea.MouseReleaseMsg) tea.Cmd {
 		return nil
 	}
 	m.block = nil
+	if m.isStory() { // seperti di HP: sepertiga kiri mundur, sisanya maju
+		if e.X < m.paneX()+m.paneW()/3 {
+			return m.turnStory(-1)
+		}
+		return m.turnStory(1)
+	}
 	x, ok := m.selected()
 	switch {
 	case ok && opens(x.Kind) && !x.Revoked:
@@ -1317,7 +1463,7 @@ func (m *model) release(e tea.MouseReleaseMsg) tea.Cmd {
 
 func (m *model) overList(x int) bool {
 	if m.wide() {
-		return x < listW
+		return x >= m.railW() && x < m.paneX()
 	}
 	return m.focus == onList
 }
@@ -1327,7 +1473,7 @@ func (m *model) wheel(e tea.MouseWheelMsg) {
 	m.popup = nil
 	switch {
 	case m.overList(e.X):
-		m.listTop = max(0, min(m.listTop+n, len(m.rows)-(m.h-2)))
+		m.listTop = max(0, min(m.listTop+n/m.pitch(), len(m.rows)-m.listN()))
 	case m.searching:
 		m.hitTop = max(0, min(m.hitTop+n, len(m.hits)-(m.h-2)))
 	case m.about != nil:

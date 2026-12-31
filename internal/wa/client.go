@@ -293,6 +293,8 @@ func (c *Client) handle(evt any) bool {
 			default:
 			}
 		}
+	case *events.Picture:
+		c.forgetAvatar(e.JID)
 	case *events.JoinedGroup:
 		err = c.DB.SetName(e.JID.String(), e.GroupInfo.Name)
 	case *events.GroupInfo:

@@ -36,6 +36,7 @@ func TestWipe(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, f), nil, 0o600)
 	}
 	os.MkdirAll(filepath.Join(dir, "media", "isi"), 0o700)
+	os.MkdirAll(filepath.Join(dir, "avatars", "isi"), 0o700)
 	if err := Wipe(dir); err != nil {
 		t.Fatal(err)
 	}

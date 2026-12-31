@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"image"
+	"image/color"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,5 +79,36 @@ func TestDaftarPutarDitolak(t *testing.T) {
 func TestFileRusak(t *testing.T) {
 	if err := Frames(context.Background(), filepath.Join(t.TempDir(), "tidak-ada.jpg"), 0, 10, 10, func(*image.NRGBA) {}); err == nil {
 		t.Fatal("seharusnya gagal")
+	}
+}
+
+// Penulis Sixel butuh ratusan milidetik kalau warnanya ribuan.
+func TestFotoDiamPalingBanyak256Warna(t *testing.T) {
+	path := contoh(t, "a.jpg", "-f", "lavfi", "-i", "testsrc2=s=400x300", "-frames:v", "1", "-q:v", "2")
+	colors := map[color.NRGBA]bool{}
+	if err := Frames(context.Background(), path, 0, 200, 200, func(i *image.NRGBA) {
+		for y := range i.Rect.Dy() {
+			for x := range i.Rect.Dx() {
+				colors[i.NRGBAAt(x, y)] = true
+			}
+		}
+	}); err != nil || len(colors) < 32 || len(colors) > 256 {
+		t.Fatalf("%d warna, %v", len(colors), err)
+	}
+}
+
+// Palet untuk gambar pertama tidak boleh menunggu seluruh videonya dibaca.
+func TestGambarPertamaVideoTidakMembacaSemuanya(t *testing.T) {
+	path := contoh(t, "a.mp4", "-f", "lavfi", "-i", "testsrc2=s=640x480:d=40", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
+	took := func(fps int) time.Duration {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		begin := time.Now()
+		Frames(ctx, path, fps, 200, 200, func(*image.NRGBA) { stop() }) // selesai di gambar pertama
+		return time.Since(begin)
+	}
+	took(1) // pemanasan
+	if still, moving := took(0), took(1); still > 3*moving+300*time.Millisecond {
+		t.Fatalf("gambar diam butuh %v, gambar pertama videonya cuma %v", still, moving)
 	}
 }

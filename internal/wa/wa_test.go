@@ -509,7 +509,7 @@ func TestFileDiPesan(t *testing.T) {
 			t.Fatalf("%s: %v", id, file)
 		}
 	}
-	if _, _, err := c.Download(context.Background(), budi.String(), "A"); err == nil || !strings.Contains(err.Error(), "tidak tersambung") {
+	if _, _, err := c.Download(context.Background(), budi.String(), "A", false); err == nil || !strings.Contains(err.Error(), "tidak tersambung") {
 		t.Fatalf("tanpa koneksi = %v", err)
 	}
 }

@@ -117,3 +117,14 @@ func TestSiapkanFileRusak(t *testing.T) {
 		t.Fatal("video rusak dianggap siap")
 	}
 }
+
+func TestFotoProfilPersegi(t *testing.T) {
+	src := contoh(t, "a.png", "-f", "lavfi", "-i", "color=red:s=900x300", "-frames:v", "1")
+	raw, err := Square(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size, err := jpeg.DecodeConfig(bytes.NewReader(raw)); err != nil || size.Width != 640 || size.Height != 640 {
+		t.Fatalf("%dx%d, %v", size.Width, size.Height, err)
+	}
+}

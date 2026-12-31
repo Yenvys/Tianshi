@@ -48,18 +48,20 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 				_, err := c.Send(ctx, chat, text, replyTo)
 				return err
 			},
-			MarkRead: func(chat string, notify bool) error { return c.MarkRead(ctx, chat, notify) },
-			Receipts: cfg.ReadReceipts,
-			Seen:     *cfg.StatusSeen,
-			SetSeen:  func(on bool) error { return app.SaveStatusSeen(dir, on) },
-			Online:   c.Online,
-			Me:       c.Number() + "@s.whatsapp.net",
-			React:    func(chat, id, emoji string) error { return c.React(ctx, chat, id, emoji) },
-			Pin:      func(chat, id string, d time.Duration) error { return c.Pin(ctx, chat, id, d) },
-			Star:     func(chat, id string, on bool) error { return c.Star(ctx, chat, id, on) },
-			Edit:     func(chat, id, text string) error { return c.Edit(ctx, chat, id, text) },
-			Delete:   func(chat, id string, everyone bool) error { return c.Delete(ctx, chat, id, everyone) },
-			Forward:  func(chat, id, to string) error { return c.Forward(ctx, chat, id, to) },
+			MarkRead:    func(chat, upto string, notify bool) error { return c.MarkRead(ctx, chat, upto, notify) },
+			Receipts:    cfg.ReadReceipts,
+			Seen:        *cfg.StatusSeen,
+			SetSeen:     func(on bool) error { return app.SaveStatusSeen(dir, on) },
+			SetReceipts: func(on bool) error { return app.SaveReceipts(dir, on) },
+			Version:     cmd.Root().Version,
+			Online:      c.Online,
+			Me:          c.Number() + "@s.whatsapp.net",
+			React:       func(chat, id, emoji string) error { return c.React(ctx, chat, id, emoji) },
+			Pin:         func(chat, id string, d time.Duration) error { return c.Pin(ctx, chat, id, d) },
+			Star:        func(chat, id string, on bool) error { return c.Star(ctx, chat, id, on) },
+			Edit:        func(chat, id, text string) error { return c.Edit(ctx, chat, id, text) },
+			Delete:      func(chat, id string, everyone bool) error { return c.Delete(ctx, chat, id, everyone) },
+			Forward:     func(chat, id, to string) error { return c.Forward(ctx, chat, id, to) },
 			SendFile: func(chat, replyTo string, o tui.Outgoing) error {
 				return c.SendFile(ctx, chat, replyTo, wa.File{Path: o.Path, Caption: o.Caption, Kind: o.Kind, Full: o.Full, Once: o.Once})
 			},
@@ -75,12 +77,17 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 			Rename:    func(chat, name string) error { return c.RenameGroup(ctx, chat, name) },
 			SetMember: func(chat, who string, in bool) error { return c.SetMember(ctx, chat, who, in) },
 			Leave:     func(chat string) error { return c.LeaveGroup(ctx, chat) },
-			Fetch: func(ctx context.Context, chat, id string) (string, error) {
-				path, _, err := c.Download(ctx, chat, id)
+			Avatar:    c.Avatar,
+			SetName:   func(name string) error { return c.SetProfileName(ctx, name) },
+			SetInfo:   func(text string) error { return c.SetProfileInfo(ctx, text) },
+			SetPhoto:  func(path string) error { return c.SetProfilePhoto(ctx, path) },
+			Media:     c.Media,
+			Fetch: func(ctx context.Context, chat, id string, ask bool) (string, error) {
+				path, _, err := c.Download(ctx, chat, id, ask)
 				return path, err
 			},
 			SaveFile: func(chat, id string) (string, error) {
-				path, name, err := c.Download(ctx, chat, id)
+				path, name, err := c.Download(ctx, chat, id, true)
 				if err != nil {
 					return "", err
 				}

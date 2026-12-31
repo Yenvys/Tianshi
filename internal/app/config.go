@@ -37,13 +37,21 @@ func LoadConfig(dir string) (cfg Config, err error) {
 	return cfg, nil
 }
 
-// SaveStatusSeen mengganti satu setelan itu saja. Filenya dibaca ulang supaya perubahan dari luar tidak tertimpa.
 func SaveStatusSeen(dir string, on bool) error {
+	return save(dir, func(cfg *Config) { cfg.StatusSeen = &on })
+}
+
+func SaveReceipts(dir string, on bool) error {
+	return save(dir, func(cfg *Config) { cfg.ReadReceipts = on })
+}
+
+// save mengganti satu setelan saja. Filenya dibaca ulang supaya perubahan dari luar tidak tertimpa.
+func save(dir string, change func(*Config)) error {
 	cfg, err := LoadConfig(dir)
 	if err != nil {
 		return err
 	}
-	cfg.StatusSeen = &on
+	change(&cfg)
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

@@ -2,10 +2,8 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"image"
 	"slices"
-	"strings"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,22 +14,19 @@ import (
 )
 
 const (
-	picX     = 6  // gambar sejajar dengan nama pengirim
 	fps      = 10 // video dan stiker bergerak
 	sharpFPS = 15 // video dengan Sixel
 )
 
-// player adalah foto, video, atau suara yang sedang dibuka. Cuma satu sekaligus, supaya hemat RAM.
+// player adalah foto yang diperbesar, atau stiker, video, dan suara yang sedang diputar. Cuma satu sekaligus.
 type player struct {
-	id         string
-	box        box
-	note       string
-	text       bool // digambar sebagai blok warna
-	live       bool // video yang sedang jalan, ditulis langsung ke terminal oleh paint
-	img        *image.NRGBA
-	cols, rows int // ukuran img di layar
-	stop       context.CancelFunc
-	out        chan playMsg // ditutup setelah semua prosesnya berhenti
+	*pic // tempatnya di layar
+	id   string
+	note string
+	live bool         // video yang ditulis langsung ke terminal oleh paint
+	img  *image.NRGBA // gambar terakhir
+	stop context.CancelFunc
+	out  chan playMsg // ditutup setelah semua prosesnya berhenti
 }
 
 type playMsg struct {
@@ -42,14 +37,11 @@ type playMsg struct {
 	over bool
 }
 
-// box adalah ruang untuk gambar, dalam kotak huruf dan dalam piksel.
-type box struct{ cols, rows, w, h int }
-
 func opens(kind string) bool {
 	return kind == "image" || kind == "sticker" || kind == "video" || kind == "audio"
 }
 
-// toggle membuka file di satu pesan, atau menutupnya kalau sedang terbuka.
+// toggle memperbesar atau memutar file di satu pesan, atau menutupnya kalau sedang terbuka.
 func (m *model) toggle(x store.Message) tea.Cmd {
 	old := m.player
 	m.stopPlayer()
@@ -57,22 +49,28 @@ func (m *model) toggle(x store.Message) tea.Cmd {
 		m.layout(m.anchor(m.top))
 		return nil
 	}
-	b := box{cols: min(m.paneW()-2-picX, 100), rows: m.bodyH() * 3 / 4}
-	if x.Kind == "sticker" {
-		b.cols, b.rows = min(b.cols, 24), min(b.rows, 12)
+	info, err := m.Media(x.Chat, x.ID)
+	m.fail(err)
+	small, show := m.pics[x.ID], &pic{Media: info, kind: x.Kind}
+	switch {
+	case x.Kind == "audio":
+	case small != nil && (m.isStory() || x.Kind == "sticker"): // sudah sebesar mungkin
+		show.cols, show.rows, show.shot = small.cols, small.rows, small.shot
+	default:
+		show.cols, show.rows = m.fitBox(info, x.Kind, min(m.paneW()-4, 100), max(m.bodyH()*3/4, 1))
 	}
-	b.cols, b.rows = max(b.cols, 1), max(b.rows, 1)
-	live := x.Kind == "video" && m.protocol == tea.ImageProtocolSixel
-	text := m.protocol == tea.ImageProtocolHalfBlocks || x.Kind == "video" && !live
-	b.w, b.h = b.cols*m.cellW, b.rows*m.cellH
-	if text { // blok warna cuma punya dua titik per huruf
-		b.w, b.h = b.cols, b.rows*2
-	}
+	w, h := m.pixels(show.cols, show.rows)
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &player{id: x.ID, box: b, text: text, live: live, note: "mengunduh…", stop: cancel, out: make(chan playMsg)}
+	p := &player{pic: show, id: x.ID, live: x.Kind == "video" && m.protocol == tea.ImageProtocolSixel, note: "mengunduh…", stop: cancel, out: make(chan playMsg)}
 	m.player = p
-	m.grow()
-	go m.play(ctx, p, x)
+	at := slices.IndexFunc(m.msgs, func(x store.Message) bool { return x.ID == p.id })
+	first, _ := m.span(at)
+	seen := first >= m.top && first < m.top+m.bodyH()
+	m.layout(m.anchor(m.top))
+	if seen && !m.isStory() {
+		m.see(at)
+	}
+	go m.play(ctx, p, x, w, h)
 	return p.next
 }
 
@@ -91,7 +89,7 @@ func (p *player) next() tea.Msg {
 }
 
 // play jalan di belakang layar sampai filenya habis atau ctx selesai.
-func (m *model) play(ctx context.Context, p *player, x store.Message) {
+func (m *model) play(ctx context.Context, p *player, x store.Message, w, h int) {
 	defer close(p.out)
 	send := func(r playMsg) {
 		r.p = p
@@ -100,13 +98,13 @@ func (m *model) play(ctx context.Context, p *player, x store.Message) {
 		case <-ctx.Done():
 		}
 	}
-	path, err := m.Fetch(ctx, x.Chat, x.ID)
+	path, err := m.Fetch(ctx, x.Chat, x.ID, true)
 	if err != nil {
 		send(playMsg{err: err})
 		return
 	}
 	if x.Kind == "audio" {
-		send(playMsg{note: "▶ diputar, klik untuk berhenti"})
+		send(playMsg{note: "diputar, klik untuk berhenti"})
 		send(playMsg{err: m.sound(ctx, path), over: true})
 		return
 	}
@@ -122,7 +120,7 @@ func (m *model) play(ctx context.Context, p *player, x store.Message) {
 	if x.Kind == "video" {
 		wg.Go(func() { m.sound(ctx, path) }) // gagal berarti videonya memang tanpa suara
 	}
-	err = m.frames(ctx, path, rate, p.box.w, p.box.h, func(img *image.NRGBA) { send(playMsg{img: img}) })
+	err = m.frames(ctx, path, rate, w, h, func(img *image.NRGBA) { send(playMsg{img: img}) })
 	send(playMsg{err: err, over: true})
 }
 
@@ -131,31 +129,34 @@ func (m *model) played(r playMsg) tea.Cmd {
 	if p != m.player { // sudah ditutup atau diganti
 		return nil
 	}
-	first := p.img == nil && r.img != nil
+	if small := m.pics[p.id]; r.err == nil && small != nil && small.state == lost {
+		small.state = waiting // HP barusan mengunggahnya lagi
+	}
 	if r.img != nil {
 		p.img = r.img
-		size, b := p.img.Bounds(), p.box
-		p.cols, p.rows = (size.Dx()*b.cols+b.w-1)/b.w, (size.Dy()*b.rows+b.h-1)/b.h
+		p.shot = shot{}
+		if w, h := m.pixels(p.cols, p.rows); !p.live {
+			p.shot = develop(p.img, p.rows, w, h, m.textual())
+		}
 	}
-	if r.err != nil || r.over && p.img == nil {
+	if r.over && r.err == nil && p.kind == "image" && p.img != nil {
+		return nil // tetap besar sampai diklik lagi
+	}
+	if r.err != nil || r.over {
+		if small := m.pics[p.id]; r.err != nil && small != nil && (small.state == waiting || m.isStory()) {
+			small.state = lost
+		}
 		m.stopPlayer()
 		m.fail(r.err)
 		m.layout(m.anchor(m.top))
-		return nil
-	}
-	if first || r.note != p.note {
-		p.note = r.note
-		m.grow()
-	} else if p.text && r.img != nil {
-		if at := slices.IndexFunc(m.lines, func(l line) bool { return l.pic }); at >= 0 {
-			for i, l := range p.slot() {
-				m.lines[at+i].text = l.text
-			}
+		if r.err == nil && m.playing() {
+			return m.turnStory(1)
 		}
-	}
-	if r.over {
-		p.live, m.painted = false, image.Rectangle{} // gambar terakhirnya diteruskan oleh pictures di tempat yang sama
 		return nil
+	}
+	if r.note != p.note {
+		p.note = r.note
+		m.layout(m.anchor(m.top))
 	}
 	return tea.Batch(m.paint(), p.next)
 }
@@ -166,9 +167,18 @@ func (m *model) place() (r image.Rectangle, top int) {
 	if p == nil || !p.live || p.img == nil || m.popup != nil || !m.paneShown() {
 		return r, 0
 	}
-	x := m.paneX() + 1 + picX
-	top = 1 + slices.IndexFunc(m.lines, func(l line) bool { return l.pic }) - m.top
-	return image.Rect(x, top, x+p.cols, top+p.rows).Intersect(image.Rect(0, 1, m.w, 1+m.bodyH())), top
+	at := slices.IndexFunc(m.lines, func(l line) bool { return l.pic == p.pic })
+	if at < 0 {
+		return r, 0
+	}
+	x := m.paneX() + 1 + m.lines[at].pad
+	top = m.sy(1) + at - m.top
+	return image.Rect(x, top, x+p.cols, top+p.rows).Intersect(m.bodyBox()), top
+}
+
+// bodyBox adalah tempat isi chat di layar. Gambar tidak boleh keluar dari sini.
+func (m *model) bodyBox() image.Rectangle {
+	return image.Rect(m.paneX()+1, m.sy(1), m.paneX()+m.paneW(), m.sy(1)+m.bodyH())
 }
 
 // paint menulis satu gambar video langsung ke terminal. tea.Image menghapus dan menghitung ulang semuanya
@@ -192,61 +202,47 @@ func (m *model) wipe() tea.Cmd {
 	return tea.ClearScreen
 }
 
-// grow menyusun ulang baris, lalu menggulir supaya file yang baru dibuka tetap kelihatan.
-func (m *model) grow() {
-	at := slices.IndexFunc(m.msgs, func(x store.Message) bool { return x.ID == m.player.id })
-	first, _ := m.span(at)
-	seen := first >= m.top && first < m.top+m.bodyH()
-	m.layout(m.anchor(m.top))
-	if seen {
-		m.see(at)
+// pictures adalah semua gambar di layar. Yang tertutup menu dilewati, karena gambar selalu menutupi teks.
+func (m *model) pictures() (out []tea.Image) {
+	if m.textual() {
+		return nil
 	}
-}
-
-// slot adalah baris kosong di bawah pesan, tempat gambarnya ditaruh.
-func (p *player) slot() (out []line) {
-	if p.note != "" {
-		out = append(out, line{pad: picX, text: strings.Repeat(" ", picX) + faint.Render(p.note)})
+	menu := image.Rectangle{}
+	if p := m.popup; p != nil {
+		menu = image.Rect(p.x, p.y, p.x+p.width(), p.y+len(p.items)+2)
 	}
-	if p.img == nil {
-		return out
-	}
-	for y := range p.rows {
-		l := line{pad: picX, pic: true}
-		if p.text {
-			l.text = strings.Repeat(" ", picX) + blocks(p.img, y*2)
+	add := func(img image.Image, x, y, cols, rows int) {
+		if !image.Rect(x, y, x+cols, y+rows).Overlaps(menu) {
+			out = append(out, tea.Image{Image: img, X: x, Y: y, Width: cols, Height: rows, Fit: tea.FitStretch})
 		}
-		out = append(out, l)
+	}
+	if m.showFaces() && m.listW() > 12 {
+		for i := range m.listN() {
+			if at := m.listTop + i; at < len(m.rows) && m.rows[at].face != "" && m.rowAt(i)+1 < m.h-1 {
+				add(m.tile(m.rows[at]), m.listX()+1, m.sy(m.rowAt(i)), faceCols, faceRows)
+			}
+		}
+	}
+	strip := func(p *pic, row, pad, y int) {
+		if p != nil && row < len(p.strips) {
+			add(p.strips[row], m.paneX()+1+pad, m.sy(y), p.cols, 1)
+		}
+	}
+	switch {
+	case m.paneShown():
+		for y := range m.bodyH() {
+			if at := m.top + y; at < len(m.lines) {
+				strip(m.lines[at].pic, m.lines[at].row, m.lines[at].pad, y+1)
+			}
+		}
+	case m.focus != onList || m.wide():
+		if a := m.about; a != nil && !m.searching {
+			for y := 1; y < m.h-1 && a.top+y-1 < len(a.rows); y++ {
+				strip(a.rows[a.top+y-1].pic, a.rows[a.top+y-1].row, 0, y)
+			}
+		}
 	}
 	return out
-}
-
-// blocks menggambar dua baris piksel mulai dari y sebagai satu baris huruf.
-func blocks(img *image.NRGBA, y int) string {
-	var s strings.Builder
-	for x := range img.Rect.Dx() {
-		c := img.NRGBAAt(x, y)
-		fmt.Fprintf(&s, "\x1b[38;2;%d;%d;%d", c.R, c.G, c.B)
-		if y+1 < img.Rect.Dy() {
-			c = img.NRGBAAt(x, y+1)
-			fmt.Fprintf(&s, ";48;2;%d;%d;%d", c.R, c.G, c.B)
-		}
-		s.WriteString("m▀")
-	}
-	return s.String() + "\x1b[0m"
-}
-
-func (m *model) pictures() []tea.Image {
-	p := m.player
-	if p == nil || p.img == nil || p.text || p.live || m.popup != nil || !m.paneShown() { // gambar selalu menutupi teks, termasuk menu
-		return nil
-	}
-	at := slices.IndexFunc(m.lines, func(l line) bool { return l.pic })
-	if at < 0 {
-		return nil
-	}
-	clip := image.Rect(m.paneX()+1, 1, m.w, 1+m.bodyH())
-	return []tea.Image{{Image: p.img, X: m.paneX() + 1 + picX, Y: 1 + at - m.top, Width: p.cols, Height: p.rows, Clip: &clip}}
 }
 
 func (m *model) save(x store.Message) tea.Cmd {

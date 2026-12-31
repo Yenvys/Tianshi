@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -26,10 +27,15 @@ type fake struct {
 	raw   []string // yang ditulis langsung ke terminal
 	err   error
 	pick  string // file yang dipilih di jendela Windows
+	photo string // file foto profil, sama untuk semua orang
+	files map[string]store.Media
 
 	detail store.About
-	asked  int   // berapa kali detail diambil
-	gone   error // jawaban saat mengambil detail
+	asked  int      // berapa kali detail diambil
+	gone   error    // jawaban saat mengambil detail
+	seen   []string // sampai pesan mana ditandai dibaca
+	faces  []string // foto profil yang diminta
+	ticks  int      // berapa kali detak berikutnya dipesan
 }
 
 func start(t *testing.T, w, h int) *fake {
@@ -65,18 +71,34 @@ func start(t *testing.T, w, h int) *fake {
 			f.sent = append(f.sent, chat+"|"+text+"|"+reply)
 			return f.err
 		},
-		MarkRead: func(chat string, notify bool) error {
+		MarkRead: func(chat, upto string, notify bool) error {
+			if f.seen = append(f.seen, upto); upto != "" {
+				newer := 0
+				list, _ := db.Unread(chat)
+				for i, x := range list {
+					if x.ID == upto {
+						newer = len(list) - 1 - i
+					}
+				}
+				f.read = append(f.read, chat)
+				if !notify {
+					f.quiet = append(f.quiet, chat)
+				}
+				return db.SetUnread(chat, newer)
+			}
 			if !notify {
 				f.quiet = append(f.quiet, chat)
 			}
 			f.read = append(f.read, chat)
 			return db.MarkRead(chat)
 		},
-		Receipts: true,
-		Seen:     true,
-		SetSeen:  func(on bool) error { f.did = append(f.did, fmt.Sprint("seen ", on)); return f.err },
-		Online:   func() bool { return true },
-		Me:       gw,
+		Receipts:    true,
+		Seen:        true,
+		SetSeen:     func(on bool) error { f.did = append(f.did, fmt.Sprint("seen ", on)); return f.err },
+		SetReceipts: func(on bool) error { f.did = append(f.did, fmt.Sprint("receipts ", on)); return f.err },
+		Version:     "9.9",
+		Online:      func() bool { return true },
+		Me:          gw,
 		React: func(chat, id, emoji string) error {
 			f.did = append(f.did, "react "+id+" "+emoji)
 			return db.React(chat, store.Reaction{ID: id, Sender: gw, Emoji: emoji, TS: time.Now().UnixMilli()})
@@ -111,13 +133,23 @@ func start(t *testing.T, w, h int) *fake {
 			f.did = append(f.did, fmt.Sprint("member ", chat, " ", who, " ", in))
 			return f.err
 		},
-		Leave:   func(chat string) error { f.did = append(f.did, "leave "+chat); return f.err },
-		Forward: func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
+		Media: func(chat, id string) (store.Media, error) { return f.files[id], nil },
+		Fetch: func(_ context.Context, chat, id string, ask bool) (string, error) { return "file-" + id, f.err },
+		Avatar: func(_ context.Context, jid string, full bool) (string, error) {
+			f.faces = append(f.faces, fmt.Sprint(jid, " ", full))
+			return f.photo, f.err
+		},
+		SetName:  func(s string) error { f.did = append(f.did, "nama "+s); return f.err },
+		SetInfo:  func(s string) error { f.did = append(f.did, "info "+s); return f.err },
+		SetPhoto: func(s string) error { f.did = append(f.did, "foto "+filepath.Base(s)); return f.err },
+		Leave:    func(chat string) error { f.did = append(f.did, "leave "+chat); return f.err },
+		Forward:  func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.shift, f.vscode = func() bool { return false }, false // jangan bergantung pada keyboard dan terminal asli
+	f.after = func(time.Duration, func(time.Time) tea.Msg) tea.Cmd { f.ticks++; return nil }
 	f.do(tea.WindowSizeMsg{Width: w, Height: h})
 	return f
 }
@@ -137,7 +169,7 @@ func (f *fake) run(cmd tea.Cmd) {
 		for _, c := range m {
 			f.run(c)
 		}
-	case sentMsg, markedMsg, doneMsg, playMsg, pickedMsg, aboutMsg:
+	case sentMsg, markedMsg, doneMsg, playMsg, pickedMsg, aboutMsg, picMsg, faceMsg, photoMsg, selfMsg, photoPickedMsg:
 		f.do(m)
 	case tea.RawMsg:
 		f.raw = append(f.raw, fmt.Sprint(m.Msg))
@@ -157,6 +189,12 @@ func (f *fake) keys(keys ...string) {
 			f.do(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 		case "esc":
 			f.do(tea.KeyPressMsg{Code: tea.KeyEscape})
+		case "left":
+			f.do(tea.KeyPressMsg{Code: tea.KeyLeft})
+		case "right":
+			f.do(tea.KeyPressMsg{Code: tea.KeyRight})
+		case "tab":
+			f.do(tea.KeyPressMsg{Code: tea.KeyTab})
 		case "pgup":
 			f.do(tea.KeyPressMsg{Code: tea.KeyPgUp})
 		case "pgdown":
@@ -192,6 +230,31 @@ func (f *fake) at(text string) (x, y int) {
 	return 0, 0
 }
 
+// pane adalah isi chat saja, tanpa daftar yang memuat pesan yang sama.
+func (f *fake) pane() string {
+	var out []string
+	lines := strings.Split(f.screen(), "\n")
+	for y := range f.h - 1 {
+		out = append(out, ansi.Cut(lines[f.sy(y)], f.paneX(), f.paneX()+f.paneW()))
+	}
+	return strings.Join(out, "\n")
+}
+
+// atPane seperti at, tapi cuma mencari di isi chat.
+func (f *fake) atPane(text string) (x, y int) {
+	f.t.Helper()
+	for y, l := range strings.Split(f.pane(), "\n") {
+		if i := strings.Index(l, text); i >= 0 {
+			return f.paneX() + ansi.StringWidth(l[:i]), f.sy(y)
+		}
+	}
+	f.t.Fatalf("%q tidak ada di isi chat\n%s", text, f.screen())
+	return 0, 0
+}
+
+// pill adalah angka belum dibaca di daftar.
+func pill(n int) string { return fmt.Sprintf("\ue0b6%d\ue0b4", n) }
+
 func (f *fake) click(text string, b tea.MouseButton) {
 	f.t.Helper()
 	x, y := f.at(text)
@@ -217,14 +280,23 @@ func TestUkuranLayar(t *testing.T) {
 }
 
 func TestDaftarDanArsip(t *testing.T) {
-	f := start(t, 100, 20)
-	f.want("awal", true, "Arsip (1)", "Keluarga", "Budi")
-	f.want("isi arsip tidak bocor", false, "Ani")
+	f := start(t, 120, 20)
+	f.want("awal", true, pill(1), "Keluarga", "Budi", "1 chat")
+	f.want("isi arsip tidak bocor", false, "halo dari arsip")
+	if f.cur == rowArsip {
+		t.Fatal("yang tersorot pertama harus chat, bukan arsip")
+	}
 	f.click("Arsip", tea.MouseLeft)
-	f.want("di arsip", true, "Ani (1)", "Kembali")
+	f.want("di arsip", true, "~Ani", pill(1))
 	f.want("di arsip", false, "Keluarga")
 	f.keys("esc")
 	f.want("kembali", true, "Keluarga")
+	f.click("Arsip", tea.MouseLeft)
+	f.click("← Arsip", tea.MouseLeft)
+	f.want("kembali lewat judulnya", true, "Keluarga")
+	f.DB.SetArchived(ani, false)
+	f.do(reloadMsg{})
+	f.want("arsip kosong tidak perlu baris", false, "Arsip")
 }
 
 func TestBacaDanCentangBiru(t *testing.T) {
@@ -264,17 +336,11 @@ func TestScroll(t *testing.T) {
 		t.Fatalf("%d pesan di memori, maksimal %d", len(f.msgs), page)
 	}
 	// Pesan baru tidak menggeser posisi baca.
-	before := f.screen()
+	before := f.pane()
 	f.DB.Save(store.Message{Chat: budi, Sender: budi, ID: "X", TS: time.Now().Unix(), Kind: "text", Text: "baru\ndua baris"})
 	f.do(reloadMsg{})
-	pane := func(s string) (out string) { // sisi kanan saja, urutan daftar chat memang berubah
-		for _, l := range strings.Split(s, "\n")[1:15] {
-			_, right, _ := strings.Cut(l, "│")
-			out += right + "\n"
-		}
-		return out
-	}
-	if pane(before) != pane(f.screen()) {
+	body := func(s string) string { return fmt.Sprint(strings.Split(s, "\n")[:1+f.bodyH()]) }
+	if body(before) != body(f.pane()) {
 		t.Fatalf("posisi bergeser\n%s\n---\n%s", before, f.screen())
 	}
 	f.keys("G")
@@ -453,16 +519,16 @@ func TestAngkaPesanBaru(t *testing.T) {
 	f := start(t, 100, 20)
 	check := func(title, badge string) {
 		t.Helper()
-		if v := f.View(); v.WindowTitle != title || !strings.Contains(v.Content, green.Bold(true).Render(badge)) {
+		if v := f.View(); v.WindowTitle != title || !strings.Contains(f.screen(), badge) {
 			t.Fatalf("judul = %q, mau %q dan angka %q\n%s", v.WindowTitle, title, badge, f.screen())
 		}
 	}
-	check("(252) whatsli", " (250)") // termasuk yang di arsip
+	check("(252) Tianshi", pill(250)) // termasuk yang di arsip
 	f.click("Budi", tea.MouseLeft)
-	check("(2) whatsli", " (1)")
+	check("(2) Tianshi", pill(1))
 	f.DB.Save(store.Message{Chat: grup, Sender: ani, ID: "G2", TS: time.Now().Unix(), Kind: "text", Text: "lagi"})
 	f.do(reloadMsg{})
-	check("(3) whatsli", " (2)")
+	check("(3) Tianshi", pill(2))
 }
 
 func TestBlokPakaiMouse(t *testing.T) {
@@ -482,7 +548,7 @@ func TestBlokPakaiMouse(t *testing.T) {
 
 	x, y := f.at("pesan ke-249")
 	drag(x+6, y, x+11, y)
-	if !strings.Contains(f.View().Content, reverse.Render("ke-249")) {
+	if !strings.Contains(f.View().Content, pick.Render("ke-249")) {
 		t.Fatal("yang diblok tidak kelihatan")
 	}
 	// Pesan baru datang saat masih memblok.
@@ -510,7 +576,8 @@ func TestBlokPakaiMouse(t *testing.T) {
 // menu membuka menu klik kanan sebuah pesan lalu memilih isinya satu per satu.
 func (f *fake) menu(text string, picks ...string) {
 	f.t.Helper()
-	f.click(text, tea.MouseRight)
+	x, y := f.atPane(text)
+	f.do(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseRight})
 	for _, p := range picks {
 		f.click(p, tea.MouseLeft)
 	}
@@ -544,10 +611,10 @@ func TestBintangDanSematan(t *testing.T) {
 	f := start(t, 100, 24)
 	f.click("Budi", tea.MouseLeft)
 	f.menu("pesan ke-245", "Bintang")
-	f.want("tanda bintang", true, "pesan ke-245 ★")
+	f.want("tanda bintang", true, "pesan ke-245  ★")
 	f.menu("pesan ke-245", "Hapus bintang")
 	f.menu("pesan ke-246", "Sematkan", "7 hari")
-	f.want("tanda sematan", true, "pesan ke-246 [disematkan]")
+	f.want("tanda sematan", true, "pesan ke-246  [disematkan]")
 	f.menu("pesan ke-246", "Lepas sematan")
 	f.want("tanda sematan hilang", false, "[disematkan]")
 	f.wantDid("star B245 true", "star B245 false", "pin B246 168h0m0s", "pin B246 0s")
@@ -574,7 +641,7 @@ func TestTeruskan(t *testing.T) {
 	f.click("Budi", tea.MouseLeft)
 	f.read = nil
 	f.menu("pesan ke-245", "Teruskan")
-	f.want("petunjuk", true, "Pilih tujuan")
+	f.want("petunjuk", true, "pilih tujuan")
 	f.click("Keluarga", tea.MouseLeft)
 	f.wantDid() // harus dikonfirmasi dulu
 	f.click("Teruskan ke Keluarga", tea.MouseLeft)
@@ -630,5 +697,42 @@ func TestEdit(t *testing.T) {
 	f.want("gagal", true, "ditolak server")
 	if f.input.Value() != "salah ketik?\ndraf" {
 		t.Fatalf("teks yang gagal hilang, isi kotak = %q", f.input.Value())
+	}
+}
+
+// Pesan sendiri menempel di kanan, orang lain di kiri.
+func TestGelembungKiriKanan(t *testing.T) {
+	f := start(t, 120, 30)
+	f.DB.Save(store.Message{Chat: budi, Sender: gw, FromMe: true, ID: "M", TS: time.Now().Unix(), Kind: "text", Text: "dari gw", Status: store.StatusRead})
+	f.click("Budi", tea.MouseLeft)
+	left, _ := f.atPane("pesan ke-249")
+	right, y := f.atPane("dari gw")
+	if left > f.paneX()+3 || right < f.paneX()+f.paneW()/2 {
+		t.Fatalf("orang lain di kolom %d, gw di kolom %d\n%s", left, right, f.screen())
+	}
+	line := strings.TrimRight(ansi.Cut(strings.Split(f.screen(), "\n")[y], f.paneX(), f.paneX()+f.paneW()), " ")
+	if !strings.HasSuffix(line, "✓✓") || ansi.StringWidth(line) < f.paneW()-4 {
+		t.Fatalf("centangnya tidak di ujung kanan: %q", line)
+	}
+	f.want("chat pribadi tidak perlu nama", false, "Budi  pesan")
+	f.click("Keluarga", tea.MouseLeft)
+	_, name := f.atPane("~Ani")
+	if _, text := f.atPane("rapat jam 8"); text != name+1 {
+		t.Fatalf("nama pengirim di grup ada di baris %d, isinya di %d", name, text)
+	}
+}
+
+func TestSalinBeberapaGelembung(t *testing.T) {
+	f := start(t, 120, 30)
+	copied := ""
+	f.copy = func(s string) error { copied = s; return nil }
+	f.click("Budi", tea.MouseLeft)
+	x, y := f.atPane("pesan ke-247")
+	x2, y2 := f.atPane("pesan ke-249")
+	f.do(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	f.do(tea.MouseMotionMsg{X: x2 + 11, Y: y2, Button: tea.MouseLeft})
+	f.do(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if copied != "pesan ke-247\npesan ke-248\npesan ke-249" {
+		t.Fatalf("tersalin %q", copied) // jam dan jarak antargelembung tidak ikut
 	}
 }

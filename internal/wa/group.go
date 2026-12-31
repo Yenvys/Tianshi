@@ -32,6 +32,9 @@ func (c *Client) About(ctx context.Context, chat string) (a store.About, err err
 	for _, u := range users { // cuma satu, tapi alamatnya bisa beda dari yang diminta
 		a.Text = u.Status
 	}
+	if c.canon(to) == c.canon(c.wm.Store.GetJID()) {
+		a.Name = c.wm.Store.PushName
+	}
 	return a, nil
 }
 

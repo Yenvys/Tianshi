@@ -57,6 +57,8 @@ func Run(ctx context.Context, b Backend, sync func(ctx context.Context, changed 
 		for range last.out { // tunggu ffmpeg dan ffplay berhenti
 		}
 	}
+	m.stopPics()
+	m.loaders.Wait()
 	cancel()
 	return errors.Join(<-synced, err)
 }

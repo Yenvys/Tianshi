@@ -1,7 +1,9 @@
 package store
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -390,5 +392,47 @@ func TestStatusTerpisah(t *testing.T) {
 	must(t, db.PurgeExpired())
 	if n := count(t, db, `SELECT count(*) FROM chats WHERE jid = ?`, Story+"lama@x"); n != 0 {
 		t.Fatal("jejak orang yang statusnya sudah habis masih tersimpan")
+	}
+}
+
+func TestPesanTerakhirDiDaftar(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "messages.db"))
+	now := time.Now().Unix()
+	save := func(id string, ts, expires int64, text string) {
+		t.Helper()
+		if err := db.Save(Message{Chat: "a@g.us", Sender: "b", ID: id, TS: ts, Kind: "text", Text: text, ExpiresTS: expires}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("1", now-10, 0, "lama")
+	save("2", now-5, 0, strings.Repeat("é", 5000))
+	save("3", now-1, now-1, "sudah kedaluwarsa")
+	if err := db.Save(Message{Chat: "kosong@g.us", Sender: "b", ID: "4", TS: now, Kind: "text", ExpiresTS: now - 1}); err != nil {
+		t.Fatal(err)
+	}
+	chats, err := db.Chats()
+	if err != nil || len(chats) != 2 {
+		t.Fatal(len(chats), err)
+	}
+	for _, c := range chats {
+		if x := c.Last; c.JID == "kosong@g.us" && x.ID != "" || c.JID == "a@g.us" && (x.ID != "2" || x.Sender != "b" || x.Text != strings.Repeat("é", 200)) {
+			t.Fatalf("%s: %+v", c.JID, x)
+		}
+	}
+}
+
+func TestJumlahStatusDanSisanya(t *testing.T) {
+	db := temp(t)
+	now := time.Now().Unix()
+	for i := range 4 {
+		if err := db.Save(Message{Chat: Story + "a@s", Sender: "a@s", ID: fmt.Sprint(i), TS: now + int64(i), Kind: "text", Text: "x", ExpiresTS: now + 99}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SetUnread(Story+"a@s", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Stories(); err != nil || len(got) != 1 || got[0].Count != 4 || got[0].Unread != 1 {
+		t.Fatalf("Stories = %+v, %v", got, err)
 	}
 }

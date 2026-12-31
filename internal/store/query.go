@@ -19,13 +19,16 @@ const (
 
 // Chats mengurutkan yang disematkan lalu yang terbaru di atas, dan yang diarsipkan di bawah.
 func (db *DB) Chats() ([]Chat, error) {
-	return db.chats(`SELECT jid, name, last_ts, unread, pinned, archived, muted_until, ephemeral_secs
-		FROM chats WHERE last_ts > 0 AND jid NOT LIKE 'status:%' ORDER BY archived, pinned DESC, last_ts DESC`)
+	return db.chats(`SELECT jid, name, last_ts, unread, pinned, archived, muted_until, ephemeral_secs,
+		coalesce(m.id, ''), coalesce(sender_jid, ''), coalesce(from_me, 0), coalesce(kind, ''), coalesce(substr(text, 1, 200), ''), coalesce(revoked, 0), 0
+		FROM chats LEFT JOIN messages m ON m.rowid = (SELECT rowid FROM messages
+			WHERE chat_jid = jid AND (expires_ts = 0 OR expires_ts > ?) ORDER BY ts DESC, rowid DESC LIMIT 1)
+		WHERE last_ts > 0 AND jid NOT LIKE 'status:%' ORDER BY archived, pinned DESC, last_ts DESC`, time.Now().Unix())
 }
 
 // Stories mengembalikan orang yang statusnya masih ada, yang terbaru di atas. Unread adalah jumlah yang belum dilihat.
 func (db *DB) Stories() ([]Chat, error) {
-	return db.chats(`SELECT jid, name, max(ts), min(unread, sum(from_me = 0)), 0, 0, 0, 0
+	return db.chats(`SELECT jid, name, max(ts), min(unread, sum(from_me = 0)), 0, 0, 0, 0, '', '', 0, '', '', 0, count(*)
 		FROM chats JOIN messages ON chat_jid = jid WHERE jid LIKE 'status:%' AND expires_ts > ? GROUP BY jid ORDER BY max(ts) DESC`, time.Now().Unix())
 }
 
@@ -38,7 +41,8 @@ func (db *DB) chats(q string, args ...any) ([]Chat, error) {
 	var out []Chat
 	for rows.Next() {
 		var c Chat
-		if err := rows.Scan(&c.JID, &c.Name, &c.LastTS, &c.Unread, &c.Pinned, &c.Archived, &c.MutedUntil, &c.EphemeralSecs); err != nil {
+		if err := rows.Scan(&c.JID, &c.Name, &c.LastTS, &c.Unread, &c.Pinned, &c.Archived, &c.MutedUntil, &c.EphemeralSecs,
+			&c.Last.ID, &c.Last.Sender, &c.Last.FromMe, &c.Last.Kind, &c.Last.Text, &c.Last.Revoked, &c.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

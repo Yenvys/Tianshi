@@ -42,6 +42,8 @@ type Chat struct {
 	Archived      bool
 	MutedUntil    int64
 	EphemeralSecs int64
+	Count         int     // jumlah status yang masih ada. Cuma diisi Stories
+	Last          Message // pesan terakhir, dipotong 200 huruf. ID kosong kalau belum ada. Cuma diisi Chats
 }
 
 type Message struct {
@@ -61,6 +63,13 @@ type Message struct {
 	Reactions        string // semua emoji, dipisah spasi. Diisi saat membaca saja
 }
 
+// Media adalah keterangan file di satu pesan, yang diketahui sebelum filenya diunduh. 0 berarti tidak disebutkan.
+type Media struct {
+	W, H, Secs int
+	Size       int64
+	Thumb      []byte // JPEG kecil dari pengirimnya, sering kosong untuk pesan lama
+}
+
 // Reaction adalah reaksi satu orang ke satu pesan. Emoji kosong berarti dicabut.
 type Reaction struct {
 	ID, Sender, Emoji string
@@ -70,6 +79,7 @@ type Reaction struct {
 // About adalah detail satu chat dari server. Tidak disimpan di database, karena bisa berubah kapan saja.
 type About struct {
 	Text                     string // deskripsi grup, atau info di profil orangnya
+	Name                     string // nama profil, cuma diisi untuk profil kita sendiri
 	Created                  time.Time
 	Count                    int      // jumlah anggota
 	Members                  []Member // kosong untuk chat pribadi
@@ -258,8 +268,10 @@ func (db *DB) Revoke(chat, sender, id string) error {
 	})
 }
 
-func (db *DB) MarkRead(chat string) error {
-	_, err := db.Exec(`UPDATE chats SET unread = 0 WHERE jid = ?`, chat)
+func (db *DB) MarkRead(chat string) error { return db.SetUnread(chat, 0) }
+
+func (db *DB) SetUnread(chat string, n int) error {
+	_, err := db.Exec(`UPDATE chats SET unread = ? WHERE jid = ?`, n, chat)
 	return err
 }
 

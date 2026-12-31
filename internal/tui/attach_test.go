@@ -135,8 +135,8 @@ func TestFileGagalDikirim(t *testing.T) {
 
 func TestFileUntukStatus(t *testing.T) {
 	f := withStories(t)
-	f.click("Status (3)", tea.MouseLeft)
-	f.click("Budi (2)", tea.MouseLeft)
+	f.click("Status", tea.MouseLeft)
+	f.click("Budi", tea.MouseLeft)
 	f.want("status orang", false, "[+ File]")
 	f.do(tea.PasteMsg{Content: newFile(t, "a.jpg")})
 	f.want("status orang", false, "a.jpg")

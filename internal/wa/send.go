@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -154,11 +155,13 @@ func (c *Client) SendAndSync(ctx context.Context, chat, text string) (string, er
 }
 
 // MarkRead menandai semua pesan di chat sudah dibaca. notify menentukan apakah pengirimnya dapat centang biru.
-func (c *Client) MarkRead(ctx context.Context, chat string, notify bool) error {
-	unread, err := c.DB.Unread(chat)
+// upto adalah pesan terakhir yang sudah dilihat, untuk status yang dibuka satu per satu. Kosong berarti semuanya.
+func (c *Client) MarkRead(ctx context.Context, chat, upto string, notify bool) error {
+	all, err := c.DB.Unread(chat)
 	if err != nil {
 		return err
 	}
+	unread := upTo(all, upto)
 	type from struct{ chat, sender types.JID }
 	ids := map[from][]types.MessageID{}
 	for _, m := range unread {
@@ -174,7 +177,14 @@ func (c *Client) MarkRead(ctx context.Context, chat string, notify bool) error {
 			return fmt.Errorf("kirim tanda baca: %w", err)
 		}
 	}
-	return c.DB.MarkRead(chat)
+	return c.DB.SetUnread(chat, len(all)-len(unread))
+}
+
+func upTo(list []store.Message, id string) []store.Message {
+	if id == "" {
+		return list
+	}
+	return list[:slices.IndexFunc(list, func(m store.Message) bool { return m.ID == id })+1]
 }
 
 // Online melaporkan apakah koneksinya siap dipakai.

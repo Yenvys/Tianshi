@@ -30,10 +30,10 @@ func inGroup(t *testing.T, admin bool) *fake {
 func TestDetailGrup(t *testing.T) {
 	f := inGroup(t, true)
 	f.want("detail", true, "Kembali", "Rapat[31m tiap Jumat", "Jangan telat", "Dibuat  3 Jan 2024", "3 anggota", "Gw · admin", "Budi · pembuat", "~Ani")
-	f.want("isi chat tertutup", false, "rapat jam 8", "ketik pesan")
-	_, me := f.at("Gw · admin")
-	_, first := f.at("Budi · pembuat")
-	if _, last := f.at("~Ani"); me > first || first > last {
+	f.want("isi chat tertutup", false, "ketik pesan")
+	_, me := f.atPane("Gw · admin")
+	_, first := f.atPane("Budi · pembuat")
+	if _, last := f.atPane("~Ani"); me > first || first > last {
 		t.Fatalf("urutan anggota: gw %d, admin %d, biasa %d", me, first, last)
 	}
 
@@ -52,7 +52,7 @@ func TestDetailGrup(t *testing.T) {
 
 	f.keys("d")
 	f.want("lewat keyboard", true, "3 anggota")
-	f.click("~Ani", tea.MouseLeft)
+	f.tap("~Ani")
 	f.want("chat pribadinya", true, "halo dari arsip", "ketik pesan")
 	f.want("chat pribadinya", false, "3 anggota")
 	if f.chat != ani {
@@ -135,7 +135,7 @@ func TestTambahDanKeluarkanAnggota(t *testing.T) {
 	f.click("Tambah +628330000000", tea.MouseLeft)
 	f.wantDid("member " + grup + " 628330000000@s.whatsapp.net true")
 
-	f.click("~Ani", tea.MouseRight)
+	f.menu("~Ani")
 	f.want("menu", true, "Buka chat")
 	f.click("Keluarkan dari grup", tea.MouseLeft)
 	f.wantDid()
@@ -143,14 +143,14 @@ func TestTambahDanKeluarkanAnggota(t *testing.T) {
 	f.wantDid("member " + grup + " 9@lid false")
 
 	for _, who := range []string{"Gw · admin", "Budi · pembuat"} {
-		f.click(who, tea.MouseRight)
+		f.menu(who)
 		f.want("menu "+who, true, "Buka chat")
 		f.want("menu "+who, false, "Keluarkan")
 		f.keys("esc")
 	}
 
 	// Ditolak server: alasannya kelihatan dan halamannya tetap terbuka.
-	f.click("~Ani", tea.MouseRight)
+	f.menu("~Ani")
 	f.click("Keluarkan dari grup", tea.MouseLeft)
 	f.err = errors.New("cuma admin yang boleh")
 	f.click("Keluarkan ~Ani (+62822)", tea.MouseLeft)
@@ -173,7 +173,7 @@ func TestDetailBukanAdmin(t *testing.T) {
 	f := inGroup(t, false)
 	f.want("bukan admin", false, "Ganti nama", "Tambah anggota")
 	f.want("bukan admin", true, "Keluar dari grup")
-	f.click("~Ani", tea.MouseRight)
+	f.menu("~Ani")
 	f.want("menu", true, "Buka chat")
 	f.want("menu", false, "Keluarkan")
 }
@@ -199,10 +199,10 @@ func TestDetailLewatKeyboard(t *testing.T) {
 
 func TestDetailStatusTidakAda(t *testing.T) {
 	f := withStories(t)
-	f.click("Status (3)", tea.MouseLeft)
-	f.click("Budi (2)", tea.MouseLeft)
+	f.click("Status", tea.MouseLeft)
+	f.click("Budi", tea.MouseLeft)
 	f.keys("d")
-	f.want("status", true, "liburan")
+	f.want("status", true, "liburan", "status orang cuma bisa dilihat")
 	if f.asked != 0 {
 		t.Fatal("status tidak punya detail")
 	}

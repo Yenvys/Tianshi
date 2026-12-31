@@ -51,6 +51,15 @@ func TestSimpanLihatStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false, true) // setelan lain tidak ikut berubah
+	if err := SaveReceipts(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
+	os.Remove(filepath.Join(dir, "config.json"))
+	if err := SaveReceipts(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true) // yang tadinya cuma ikut centang biru tidak berubah diam-diam
 	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{rusak`), 0o600)
 	if err := SaveStatusSeen(dir, true); err == nil {
 		t.Fatal("config.json yang rusak ditimpa")

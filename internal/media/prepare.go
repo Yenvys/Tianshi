@@ -188,3 +188,14 @@ func probe(ctx context.Context, path string) (p probed, err error) {
 	p.rate, _ = strconv.Atoi(got.Format.Rate)
 	return p, nil
 }
+
+// Square memotong foto jadi persegi 640 x 640 untuk foto profil.
+func Square(ctx context.Context, src string) ([]byte, error) {
+	f, err := os.Open(src) // lewat pipa, sama seperti Photo
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return run(ctx, f, "ffmpeg", "-nostdin", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-map_metadata", "-1", "-frames:v", "1",
+		"-vf", "crop='min(iw,ih)':'min(iw,ih)',scale=640:640", "-q:v", "3", "-pix_fmt", "yuvj420p", "-f", "mjpeg", "pipe:1")
+}

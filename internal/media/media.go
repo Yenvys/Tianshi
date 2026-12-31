@@ -65,7 +65,9 @@ func Frames(ctx context.Context, path string, fps, w, h int, show func(*image.NR
 		filter = fmt.Sprintf("fps=%d,", fps) + filter
 	}
 	args := []string{"-nostdin", "-i", path, "-an", "-sn", "-vf", filter}
-	if fps == 0 {
+	if fps == 0 { // palet yang pas untuk gambar ini. Menghitungnya di sini jauh lebih murah daripada di penulis Sixel.
+		// trim: palettegen menunggu sampai videonya habis
+		args[len(args)-1] = "trim=end_frame=1," + filter + ",split[a][b];[a]palettegen=max_colors=255[p];[b][p]paletteuse=dither=sierra2_4a"
 		args = append(args, "-frames:v", "1")
 	}
 	cmd, err := command(ctx, "ffmpeg", append(args, "-c:v", "pam", "-pix_fmt", "rgba", "-f", "image2pipe", "pipe:1")...)

@@ -2,7 +2,7 @@
 
 Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
 
-Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, notifikasi, status, kirim file, dan detail grup sudah selesai.
+Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, notifikasi, status, kirim file, detail grup, desain sendiri, foto profil, dan ubah profil sudah selesai.
 
 ## 1. Tujuan
 
@@ -119,24 +119,33 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 ## 6. TUI
 
 ```
-+- Chat ---------------+- Budi ------------------------------+
-| > Budi          12:58|                                     |
-|   Keluarga (3)  12:40|  12:55 Budi  jadi ntar malem?       |
-|   Kantor        11:02|  12:58 Gw    jadi, jam 8        vv  |
-|                      |                                     |
-|                      +-------------------------------------+
-|                      | > ketik pesan...                    |
-+----------------------+-------------------------------------+
- tersambung   i tulis   / cari   q keluar
+> Tianshi v0.1.0                                  ● Tersambung • 12:47
+╭──────────────╮╭───────────────────┬──────────────────────────────╮
+│ Chat     (3) ││ Chat Terbaru  ✦ 3 │ Budi                         │
+│ Status       │├───────────────────┼──────────────────────────────┤
+│ Grup         ││ ■   Arsip         │  jadi ntar malem?  12:55     │
+│ Kontak       ││     39 chat     2 │                              │
+│ Setelan      ││ ◉   Budi    12:58 │         jadi, jam 8 12:58 ✓✓ │
+│ Tentang      ││     jadi, jam 8   │────────────────────[+ File]──│
+│ Keluar       ││ ◉   Keluarga 12:40│ > ketik pesan...             │
+│              ││     Ani: rapat  3 │                              │
+╰──────────────╯╰───────────────────┴──────────────────────────────╯
+ [ i ] tulis   [ / ] cari   [ q ] keluar
 ```
 
 - `j`/`k` gerak, `Enter` buka, `i` tulis, `Esc` kembali, `/` cari, `m` menu pesan, `G` ke pesan terbaru, `q` keluar.
 - Saat menulis: `Enter` kirim, `Shift+Enter` baris baru. Banyak terminal Windows membuang Shift-nya, jadi tombolnya juga ditanyakan langsung ke Windows. `Alt+Enter` ikut diterima karena VS Code sering diatur mengirim Shift+Enter dalam bentuk itu.
-- Jumlah pesan baru ada di sebelah nama chat, di Arsip, dan di judul tab.
-- Mouse: klik buka chat, klik foto/video/suara untuk membuka atau menutupnya, scroll, klik kanan buka menu pesan, tarik untuk memblok teks lalu `Ctrl+Shift+C`.
+- Di daftar: `Tab` pindah halaman, `c` kontak, `s` setelan. Arsip adalah baris paling atas di daftar chat, `Esc` atau klik judulnya untuk kembali.
+- Pesan sendiri di kanan, orang lain di kiri. Nama pengirim cuma ditulis di grup.
+- Foto, stiker, dan video langsung tampil di chat. Selama belum terunduh yang tampil versi buramnya, dan tempatnya sudah pas sejak awal supaya isi chat tidak meloncat.
+- Status tampil satu per satu dan jalan sendiri: 5 detik untuk foto dan teks, sepanjang videonya untuk video. `←` `→` atau klik kiri/kanan untuk pindah, `Spasi` untuk jeda. Yang ditandai sudah dilihat cuma yang benar-benar tampil.
+- Jumlah pesan baru ada di tiap chat, di menu kiri, dan di judul tab.
+- Mouse: klik buka chat, klik foto untuk memperbesar, klik video, stiker, atau suara untuk memutar, scroll, klik kanan buka menu pesan, tarik untuk memblok teks lalu `Ctrl+Shift+C`.
 - Pesan dikirim satu per satu supaya urutannya tidak tertukar. Yang gagal kembali ke kotak tulis.
 - Chat ditandai dibaca hanya kalau pesan terbarunya kelihatan dan jendelanya sedang aktif.
-- Lebar di bawah 80 kolom: satu panel saja.
+- Ukuran layar: menu lengkap mulai 110 kolom, tinggal ikon di bawahnya. Di bawah 80 kolom satu panel saja, dan di bawah 50 kolom atau 16 baris tanpa bingkai. Judul besar muncul mulai 100 kolom dan 34 baris.
+- Ikon butuh Nerd Font. Di terminal VS Code dipakai simbol biasa.
+- Ornamennya huruf braille berwarna yang dihitung sesuai ukuran layar (`internal/tui/art.go`), 48 gambar yang berulang tanpa sambungan.
 
 ## 7. Aturan hemat resource
 
@@ -151,13 +160,17 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 - SQLite: maksimal 2 koneksi per database. `cache_size` 2 MB per koneksi untuk `messages.db`, 512 KB untuk `session.db`. Dipasang lewat DSN (`_cache_size=`), karena `PRAGMA` biasa hanya kena ke satu koneksi di pool.
 - TUI memanggil `debug.FreeOSMemory()` 5 detik setelah kegiatan terakhir (21 MB jadi 17 MB).
 - `GOGC` dan `GOMEMLIMIT` dibiarkan default. Di benchmark, `GOGC=50` + `GOMEMLIMIT=30MiB` tidak menurunkan RAM idle, dan membuat CPU history sync bawaan naik sekitar 4x.
-- Media cuma di-download saat diminta, langsung ke disk. Cuma satu yang terbuka sekaligus.
+- Media diunduh langsung ke disk, cuma untuk pesan yang kelihatan, paling banyak dua sekaligus, dan dibatalkan waktu pindah chat. Video di atas 16 MB menunggu diklik. Meminta HP mengunggah ulang file yang sudah hilang dari server juga cuma kalau diklik.
+- Gambar yang sudah lebih dari satu layar jauhnya dibuang dari memori. Cuma satu yang diputar atau diperbesar sekaligus.
+- Tiap gambar dipotong satu baris huruf per potong dan warnanya diringkas jadi 256, supaya menggulir tidak menghitung ulang.
+- Foto profil diambil satu per satu untuk baris yang kelihatan, lalu disimpan 7 hari di `avatars/`.
 - Dekode dikerjakan `ffmpeg` di proses terpisah, yang ikut mati saat whatsli berakhir. Isinya dari orang lain, jadi jenis filenya dibatasi dan `ffmpeg` tidak boleh membuka alamat lain.
 - Foto, stiker, dan video memakai Sixel kalau terminalnya mendukung, misalnya Windows Terminal. Selain itu, dan selalu di VS Code, digambar dengan blok warna.
 - Video Sixel ditulis langsung ke terminal dengan palet tetap, 15 gambar per detik. Lewat `tea.Image` menghabiskan lebih dari satu inti CPU.
 
 **CPU**
-- Tidak ada ticker saat idle: tanpa spinner, dan kedip kursor diserahkan ke terminal.
+- Detak cuma jalan (8 kali per detik) selama ada ornamen atau status di layar dan jendelanya sedang aktif. Begitu pindah jendela, CPU nol. Kedip kursor diserahkan ke terminal, dan jam cuma bangun sekali semenit.
+- Awan di menu kiri diam di baris yang ada emojinya, karena baris seperti itu selalu ditulis ulang utuh beserta gambar di sebelahnya.
 - FPS dibatasi 30. Pesan yang datang beruntun digabung dalam jendela 50-100 ms.
 - SQLite: WAL, `synchronous=NORMAL`, tulis per batch.
 
@@ -217,7 +230,9 @@ Urutan disesuaikan kebutuhan:
 - [x] Halaman status di TUI: lihat status orang, dan pasang status teks.
 - [x] Kirim file, termasuk foto/video untuk status: seret ke terminal, klik `[+ File]`, `f`, atau `Ctrl+O`. Satu file sekali kirim.
 - [x] Detail grup dan chat pribadi: klik nama di atas chat, atau `d`. Dari situ bisa ganti nama grup, tambah dan keluarkan anggota, dan keluar grup.
-- Desain sendiri, menggantikan warna bawaan terminal.
+- [x] Desain sendiri: gaya Tianshi, ungu di atas hampir hitam, dengan menu kiri dan daftar chat dua baris.
+- [x] Seperti WhatsApp: gelembung kiri-kanan, media langsung tampil, foto profil, status satu per satu dengan cincin, dan arsip di dalam daftar chat.
+- [x] Ubah profil dari Setelan: foto, nama, dan info.
 
 ## 9. Risiko
 
@@ -244,7 +259,11 @@ Urutan disesuaikan kebutuhan:
 | Yang bisa melihat status kita | Ikut setelan privasi status di HP |
 | Tombol kirim | `Enter` kirim, `Shift+Enter` baris baru |
 | Mouse di TUI | Dipakai, termasuk menu klik kanan seperti WhatsApp |
-| Warna | Ikut tema terminal dulu, desain sendiri menyusul |
+| Warna | Warna sendiri, termasuk latar, yang dikembalikan ke warna terminal saat keluar |
+| Nama di layar | Tianshi. Perintahnya tetap `wa`, dan nama proyek serta folder datanya tetap whatsli |
+| Foto profil di daftar | Tampil kalau terminalnya mendukung Sixel. Selain itu, dan di VS Code, inisial |
+| Mengubah profil sendiri | Selalu ditanya dulu dengan Batal yang tersorot, karena kelihatan ke semua orang |
+| Siapa yang sudah melihat status kita, dan membalas status | Belum ada |
 | Tampil "online" saat TUI terbuka | Tidak. Setelah konek kirim `unavailable` sekali supaya nama tetap muncul di orang lain |
 | Login nomor lain saat riwayat lama masih ada | Ditolak sampai `wa logout` |
 | Dipakai sendiri atau dirilis | Sendiri dulu |

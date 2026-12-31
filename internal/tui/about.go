@@ -19,15 +19,15 @@ type about struct {
 	loaded  bool
 	rows    []entry
 	at, top int
-
-	prompt string // isian yang sedang terbuka, kosong kalau tidak ada
-	submit func(string) tea.Cmd
+	photo   *pic // nil kalau tidak ada fotonya
 }
 
 // entry adalah satu baris di halaman detail. run nil berarti cuma keterangan.
 type entry struct {
 	item
 	who *store.Member // nil kalau bukan anggota
+	pic *pic          // baris ini potongan ke-row dari foto profilnya
+	row int
 }
 
 type aboutMsg struct {
@@ -49,11 +49,11 @@ func (m *model) openAbout() tea.Cmd {
 	m.input.Blur()
 	m.about, m.focus = &about{}, onAbout
 	m.layoutAbout()
-	return m.loadAbout()
+	return tea.Batch(m.loadAbout(), m.loadPhoto())
 }
 
 func (m *model) closeAbout() {
-	m.about = nil
+	m.about, m.question = nil, ""
 	m.query.Blur()
 	if m.focus != onList {
 		m.focus = onChat
@@ -97,6 +97,12 @@ func (m *model) layoutAbout() {
 			add(s, nil)
 		}
 	}
+	if p := a.photo; p != nil && p.cols <= w {
+		for y := range p.rows {
+			a.rows = append(a.rows, entry{pic: p, row: y})
+		}
+		note("")
+	}
 	number, person := strings.CutSuffix(m.chat, "@s.whatsapp.net")
 	switch {
 	case !a.loaded:
@@ -130,7 +136,9 @@ func (m *model) layoutAbout() {
 		note(fmt.Sprintf("%d anggota", a.Count))
 		m.layoutMembers()
 	}
-	a.at = min(a.at, len(a.rows)-1)
+	if a.at = min(a.at, len(a.rows)-1); a.rows[a.at].pic != nil {
+		a.at = 0
+	}
 	m.scrollAbout(0)
 }
 
@@ -163,7 +171,7 @@ func (m *model) layoutMembers() {
 		} else if x.Admin {
 			label += " · admin"
 		}
-		m.about.rows = append(m.about.rows, entry{item{label, func() tea.Cmd { m.visit(x.JID); return nil }}, &x.Member})
+		m.about.rows = append(m.about.rows, entry{item: item{label, func() tea.Cmd { m.visit(x.JID); return nil }}, who: &x.Member})
 	}
 }
 
@@ -173,7 +181,7 @@ func (m *model) askName() tea.Cmd {
 	chat := m.chat
 	return m.prompt("Nama baru:", m.book.Name(chat), func(name string) tea.Cmd {
 		if name != "" && name != m.book.Name(chat) {
-			m.confirm(1, "Ganti jadi "+name, "Nama grup diganti", func() error { return m.Rename(chat, name) })
+			m.confirm(m.sy(1), "Ganti jadi "+name, "Nama grup diganti", func() error { return m.Rename(chat, name) })
 		}
 		return nil
 	})
@@ -191,7 +199,7 @@ func (m *model) askMember() tea.Cmd {
 		case slices.ContainsFunc(m.about.Members, func(x store.Member) bool { return x.JID == who }):
 			m.notice = m.book.Name(who) + " sudah jadi anggota"
 		default:
-			m.confirm(1, "Tambah "+m.person(who), m.book.Name(who)+" ditambahkan", func() error { return m.SetMember(chat, who, true) })
+			m.confirm(m.sy(1), "Tambah "+m.person(who), m.book.Name(who)+" ditambahkan", func() error { return m.SetMember(chat, who, true) })
 		}
 		return nil
 	})
@@ -235,25 +243,24 @@ func (m *model) person(jid string) string {
 
 // prompt membuka isian satu baris di tempat judul.
 func (m *model) prompt(label, value string, submit func(string) tea.Cmd) tea.Cmd {
-	m.about.prompt, m.about.submit, m.focus = label, submit, onQuery
+	m.question, m.answer, m.before, m.focus = label, submit, m.focus, onQuery
 	m.query.SetValue(value)
 	m.query.CursorEnd()
 	return m.query.Focus()
 }
 
 func (m *model) closePrompt() {
-	if m.about != nil && m.about.prompt != "" {
-		m.about.prompt, m.focus = "", onAbout
+	if m.question != "" {
+		m.question, m.focus = "", m.before
 		m.query.Blur()
 	}
 }
 
+func (m *model) asking() bool { return m.question != "" && m.focus == onQuery }
+
 // queryLabel adalah tulisan di depan kotak isian satu baris.
 func (m *model) queryLabel() string {
-	if m.about != nil {
-		return m.about.prompt
-	}
-	return "Cari:"
+	return cmp.Or(m.question, "Cari:")
 }
 
 // --- layar, keyboard, dan mouse
@@ -261,29 +268,31 @@ func (m *model) queryLabel() string {
 func (m *model) viewAbout(out []string) {
 	a, w := m.about, m.paneW()
 	out[0] = " " + bold.Render(m.book.Name(m.chat))
-	if a.prompt != "" {
-		m.query.SetWidth(max(1, w-ansi.StringWidth(a.prompt)-2))
-		out[0] = bold.Render(a.prompt) + " " + m.query.View()
-	}
 	for y := 1; y < len(out) && a.top+y-1 < len(a.rows); y++ {
 		i := a.top + y - 1
 		s := " " + fit(a.rows[i].label, max(0, w-2)) + " "
+		if p := a.rows[i].pic; p != nil && a.rows[i].row < len(p.text) {
+			s = " " + p.text[a.rows[i].row]
+		}
 		switch {
 		case i == a.at && m.focus == onAbout:
-			s = reverse.Render(s)
+			s = pick.Render(s)
 		case a.rows[i].run != nil && a.rows[i].who == nil:
-			s = cyan.Render(s)
+			s = accent2.Render(s)
 		}
 		out[y] = s
 	}
 }
 
 // rowY adalah baris layar tepat di bawah yang disorot.
-func (m *model) rowY() int { return m.about.at - m.about.top + 2 }
+func (m *model) rowY() int { return m.sy(m.about.at - m.about.top + 2) }
 
 func (m *model) stepAbout(n int) {
 	a := m.about
 	a.at = min(max(a.at+n, 0), len(a.rows)-1)
+	for a.rows[a.at].pic != nil { // fotonya dilewati. Baris pertama dan terakhir tidak pernah foto
+		a.at += cmp.Compare(n, 0)
+	}
 	a.top = follow(a.top, a.at, m.h-2, len(a.rows))
 }
 

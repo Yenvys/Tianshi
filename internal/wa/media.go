@@ -22,8 +22,9 @@ import (
 )
 
 // Download mengambil file dari satu pesan ke folder media/. name adalah nama yang cocok untuk menyimpannya,
-// tapi ditulis pengirimnya, jadi harus dibersihkan dulu.
-func (c *Client) Download(ctx context.Context, chat, id string) (path, name string, err error) {
+// tapi ditulis pengirimnya, jadi harus dibersihkan dulu. ask berarti boleh meminta HP mengunggah ulang file yang
+// sudah hilang dari server. Itu lama dan membebani HP, jadi cuma untuk file yang diklik sendiri.
+func (c *Client) Download(ctx context.Context, chat, id string, ask bool) (path, name string, err error) {
 	m, ok, err := c.DB.Get(chat, id)
 	if err != nil {
 		return "", "", err
@@ -54,6 +55,9 @@ func (c *Client) Download(ctx context.Context, chat, id string) (path, name stri
 	defer f.Close()
 	err = c.wm.DownloadToFile(ctx, file, f)
 	if errors.Is(err, whatsmeow.ErrNoURLPresent) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410) {
+		if !ask {
+			return "", "", errors.New("filenya sudah hilang dari server")
+		}
 		if err := c.reupload(ctx, m, file); err != nil {
 			return "", "", fmt.Errorf("filenya sudah hilang dari server: %w", err)
 		}
@@ -66,7 +70,37 @@ func (c *Client) Download(ctx context.Context, chat, id string) (path, name stri
 		return "", "", fmt.Errorf("gagal mengunduh: %w", err)
 	}
 	f.Close()
-	return path, name, os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		if _, serr := os.Stat(path); serr != nil { // kalau ada, unduhan lain sudah selesai duluan
+			return "", "", err
+		}
+	}
+	return path, name, nil
+}
+
+// Media membaca keterangan file di satu pesan. Pesan tanpa file hasilnya kosong.
+func (c *Client) Media(chat, id string) (out store.Media, err error) {
+	m, ok, err := c.DB.Get(chat, id)
+	if err != nil || !ok {
+		return out, err
+	}
+	file := attachment(m)
+	if x, ok := file.(interface {
+		GetWidth() uint32
+		GetHeight() uint32
+	}); ok {
+		out.W, out.H = int(x.GetWidth()), int(x.GetHeight())
+	}
+	if x, ok := file.(interface{ GetSeconds() uint32 }); ok {
+		out.Secs = int(x.GetSeconds())
+	}
+	if x, ok := file.(interface{ GetFileLength() uint64 }); ok {
+		out.Size = int64(x.GetFileLength())
+	}
+	if x, ok := file.(interface{ GetJPEGThumbnail() []byte }); ok {
+		out.Thumb = x.GetJPEGThumbnail()
+	}
+	return out, nil
 }
 
 // reupload meminta HP mengunggah ulang file lama, lalu memasang alamat barunya ke file.

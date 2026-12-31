@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -16,14 +18,13 @@ import (
 
 // withFiles menaruh satu pesan untuk tiap jenis file di chat Budi, dan mengganti ffmpeg dengan yang palsu.
 func withFiles(t *testing.T) *fake {
-	f := start(t, 100, 30)
+	f := start(t, 100, 64)
 	now := time.Now().Unix()
 	for i, kind := range []string{"image", "video", "audio", "doc"} {
 		if err := f.DB.Save(store.Message{Chat: budi, Sender: budi, ID: kind, TS: now + int64(i), Kind: kind, Text: "ini " + kind}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.Fetch = func(_ context.Context, chat, id string) (string, error) { return "file-" + id, f.err }
 	f.SaveFile = func(chat, id string) (string, error) { return `C:\Downloads\` + id, nil }
 	f.Notify = func(title, body string) { f.did = append(f.did, title+"|"+body) }
 	f.frames = func(ctx context.Context, path string, fps, w, h int, show func(*image.NRGBA)) error {
@@ -40,47 +41,142 @@ func withFiles(t *testing.T) *fake {
 // tap menekan lalu melepas tombol kiri di teks itu.
 func (f *fake) tap(text string) {
 	f.t.Helper()
-	x, y := f.at(text)
+	x, y := f.atPane(text)
 	f.do(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	f.do(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
 }
 
+// sixelOn membuat terminalnya bisa menampilkan gambar.
+func (f *fake) sixelOn() {
+	f.do(tea.ImageSupportMsg{Protocol: tea.ImageProtocolSixel, CellWidth: 10, CellHeight: 20})
+}
+
+// strips menghitung potongan gambar di isi chat, tanpa foto profil di daftar.
+func (f *fake) strips() (n int) {
+	for _, p := range f.View().Images {
+		if p.X >= f.paneX() {
+			n++
+		}
+	}
+	return n
+}
+
+func TestMediaLangsungTampil(t *testing.T) {
+	f := start(t, 120, 60)
+	f.files = map[string]store.Media{"besar": {W: 400, H: 300, Size: maxAuto + 1}, "foto": {W: 400, H: 300, Size: 5000}}
+	now := time.Now().Unix()
+	for i, x := range []store.Message{{ID: "besar", Kind: "video"}, {ID: "foto", Kind: "image", Text: "liburan"}} {
+		x.Chat, x.Sender, x.TS = budi, budi, now+int64(i)
+		f.DB.Save(x)
+	}
+	var asked []string
+	fail := errors.New("belum bisa")
+	f.Fetch = func(_ context.Context, _, id string, ask bool) (string, error) {
+		asked = append(asked, fmt.Sprint(id, " ", ask))
+		return "file", fail
+	}
+	f.frames = func(_ context.Context, _ string, _, w, h int, show func(*image.NRGBA)) error {
+		show(image.NewNRGBA(image.Rect(0, 0, w, h)))
+		return nil
+	}
+	f.sixelOn()
+	f.click("Budi", tea.MouseLeft)
+	if fmt.Sprint(asked) != "[foto false]" {
+		t.Fatalf("yang diunduh sendiri: %v, mau cuma fotonya dan tanpa meminta ke HP", asked)
+	}
+	small := f.pics["foto"]
+	if small.state != lost || f.strips() != small.rows+f.pics["besar"].rows {
+		t.Fatalf("%d potong gambar di layar, keadaannya %d", f.strips(), small.state)
+	}
+	f.want("yang gagal dan yang besar tetap buram, dengan keterangan", true, "klik untuk coba lagi", "16 MB, klik untuk memutar", "liburan")
+
+	// Diklik: boleh meminta ke HP, dan setelah itu yang di chat ikut jadi jelas.
+	fail = nil
+	f.tap("liburan")
+	if asked[len(asked)-2] != "foto true" && asked[len(asked)-1] != "foto true" {
+		t.Fatalf("diminta: %v", asked)
+	}
+	if f.player == nil || f.player.rows <= small.rows {
+		t.Fatal("fotonya tidak jadi besar")
+	}
+	f.tap("liburan")
+	if small.state != sharp || f.strips() != small.rows+f.pics["besar"].rows {
+		t.Fatalf("keadaan %d, %d potong", small.state, f.strips())
+	}
+
+	// Menggulir tidak boleh membuat gambar baru, karena Bubble Tea menghitung ulang tiap gambar yang belum dikenalnya.
+	first := small.strips[0]
+	f.scroll(-3)
+	f.do(reloadMsg{})
+	if small.strips[0] != first {
+		t.Fatal("gambarnya dibuat ulang waktu digulir")
+	}
+	for range 6 {
+		f.keys("pgup")
+	}
+	if !small.empty() {
+		t.Fatal("gambar yang sudah jauh masih di memori")
+	}
+	f.keys("G")
+	if small.state != sharp {
+		t.Fatal("tidak dimuat lagi setelah kembali")
+	}
+}
+
+func TestPindahChatMembatalkanUnduhan(t *testing.T) {
+	f := withFiles(t)
+	f.Fetch = func(ctx context.Context, _, _ string, _ bool) (string, error) { <-ctx.Done(); return "", ctx.Err() }
+	f.click("Keluarga", tea.MouseLeft)
+	_, cmd := f.Update(tea.MouseClickMsg{X: f.listX() + 9, Y: func() int { _, y := f.at("Budi"); return y }(), Button: tea.MouseLeft})
+	if f.loading == 0 {
+		t.Fatal("tidak ada yang diunduh")
+	}
+	f.click("Keluarga", tea.MouseLeft)
+	f.run(cmd) // menggantung kalau unduhannya tidak dibatalkan
+	f.loaders.Wait()
+	if f.loading != 0 {
+		t.Fatalf("masih %d unduhan", f.loading)
+	}
+}
+
 func TestBukaFoto(t *testing.T) {
 	f := withFiles(t)
-	f.tap("ini image")
-	if len(f.View().Images) != 0 || !strings.Contains(f.screen(), "▀") {
+	if len(f.View().Images) != 0 || !strings.Contains(f.pane(), "▀") {
 		t.Fatal("tanpa Sixel, foto harus digambar dengan blok warna")
 	}
+	f.sixelOn()
 	f.tap("ini image")
-	f.do(tea.ImageSupportMsg{Protocol: tea.ImageProtocolSixel, CellWidth: 10, CellHeight: 20})
-	f.tap("ini image")
-	pics := f.View().Images
-	if len(pics) != 1 {
-		t.Fatalf("%d gambar di layar", len(pics))
+	_, y := f.atPane("ini image")
+	p, top, bottom := f.player, f.h*2, 0
+	for _, pic := range f.View().Images {
+		if pic.X < f.paneX() || pic.Width != p.cols {
+			continue
+		}
+		top, bottom = min(top, pic.Y), max(bottom, pic.Y+pic.Height)
+		if pic.X+pic.Width > f.paneX()+f.paneW() || pic.Y < f.sy(1) || pic.Y >= f.sy(1)+f.bodyH() {
+			t.Fatalf("gambar keluar dari isi chat: %+v", pic)
+		}
 	}
-	_, y := f.at("ini image")
-	if p := pics[0]; p.Y != y+1 || p.X != f.paneX()+1+picX || p.Height < 5 || p.Y+p.Height > 1+f.bodyH() {
-		t.Fatalf("gambar di %d,%d ukuran %dx%d, pesannya di baris %d", p.X, p.Y, p.Width, p.Height, y)
-	}
-	_, below := f.at("ini video")
-	if below != y+1+pics[0].Height {
-		t.Fatalf("pesan berikutnya di baris %d, tertutup gambar", below)
+	if bottom != y || bottom-top < 5 {
+		t.Fatalf("gambar di baris %d sampai %d, tulisannya di %d", top, bottom, y)
 	}
 
 	f.keys("m") // menunya tidak boleh tertutup gambar
-	if n := len(f.View().Images); n != 0 {
-		t.Fatal("gambar menutupi menu")
+	box := image.Rect(f.popup.x, f.popup.y, f.popup.x+f.popup.width(), f.popup.y+len(f.popup.items)+2)
+	for _, pic := range f.View().Images {
+		if image.Rect(pic.X, pic.Y, pic.X+pic.Width, pic.Y+pic.Height).Overlaps(box) {
+			t.Fatal("gambar menutupi menu")
+		}
 	}
 	f.want("menu", true, "Tutup", "Simpan ke Downloads")
 	f.keys("esc")
 	f.tap("ini image")
-	if f.player != nil || len(f.View().Images) != 0 {
+	if f.player != nil {
 		t.Fatal("klik kedua tidak menutup")
 	}
-
 	f.tap("ini image")
 	f.keys("pgup", "pgup", "pgup", "pgup", "pgup", "pgup")
-	if f.player != nil {
+	if f.skip > 0 && f.player != nil {
 		t.Fatal("fotonya masih di memori padahal pesannya sudah jauh")
 	}
 }
@@ -88,36 +184,21 @@ func TestBukaFoto(t *testing.T) {
 func TestBukaVideoDanSuara(t *testing.T) {
 	f := withFiles(t)
 	f.tap("ini video")
-	if f.player == nil || len(f.View().Images) != 0 || strings.Count(f.screen(), "\n") != 29 {
-		t.Fatal("video seharusnya tetap terbuka dan digambar sebagai teks")
-	}
-	_, y := f.at("ini video")
-	if x, top := f.at("▀"); top != y+1 || x != f.paneX()+1+picX {
-		t.Fatalf("video di %d,%d, pesannya di baris %d", x, top, y)
-	}
-	if _, below := f.at("ini audio"); below != y+1+f.player.rows {
-		t.Fatalf("pesan berikutnya di baris %d", below)
+	if f.player != nil {
+		t.Fatal("video yang habis harus kembali ke gambar kecilnya")
 	}
 	for _, l := range f.lines {
-		if l.pic && f.msgs[l.msg].ID != "video" {
-			t.Fatalf("baris video dianggap milik pesan %s", f.msgs[l.msg].ID)
+		if l.pic != nil && l.pic != f.pics[f.msgs[l.msg].ID] {
+			t.Fatalf("gambar yang salah di pesan %s", f.msgs[l.msg].ID)
 		}
-	}
-	f.tap("ini audio") // cuma satu yang terbuka
-	if f.player != nil || len(f.View().Images) != 0 {
-		t.Fatal("suara yang habis harus menutup sendiri")
 	}
 
 	playing := make(chan struct{})
 	f.sound = func(ctx context.Context, _ string) error { close(playing); <-ctx.Done(); return nil }
-	x, line := f.at("ini audio")
+	x, line := f.atPane("ini audio")
 	f.do(tea.MouseClickMsg{X: x, Y: line, Button: tea.MouseLeft})
-	_, cmd := f.Update(tea.MouseReleaseMsg{X: x, Y: line, Button: tea.MouseLeft})
-	msg := cmd()
-	if batch, ok := msg.(tea.BatchMsg); ok {
-		msg = batch[0]()
-	}
-	f.Update(msg)
+	f.Update(tea.MouseReleaseMsg{X: x, Y: line, Button: tea.MouseLeft})
+	f.Update(f.player.next())
 	<-playing
 	f.want("suara", true, "klik untuk berhenti")
 	p := f.player
@@ -129,7 +210,7 @@ func TestBukaVideoDanSuara(t *testing.T) {
 
 func TestVideoSixel(t *testing.T) {
 	f := withFiles(t)
-	f.do(tea.ImageSupportMsg{Protocol: tea.ImageProtocolSixel, CellWidth: 10, CellHeight: 20})
+	f.sixelOn()
 	step := make(chan struct{})
 	f.frames = func(ctx context.Context, _ string, _, w, h int, show func(*image.NRGBA)) error {
 		for range 3 {
@@ -138,25 +219,21 @@ func TestVideoSixel(t *testing.T) {
 		<-step
 		return nil
 	}
-	x, y := f.at("ini video")
+	x, y := f.atPane("ini video")
 	f.do(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	_, _ = f.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
 	next := func() { // satu gambar, tanpa menunggu yang berikutnya
-		_, cmd := f.Update(f.player.next())
-		if batch, ok := cmd().(tea.BatchMsg); ok {
-			f.run(batch[0])
-		} else {
-			t.Fatal("tidak ada yang digambar")
-		}
+		f.Update(f.player.next())
+		f.run(f.paint())
 	}
 	next()
 	r, top := f.place()
-	_, y = f.at("ini video")
-	if want := fmt.Sprintf("\x1b[%d;%dH\x1bP", y+2, f.paneX()+2+picX); len(f.raw) != 1 || !strings.Contains(f.raw[0], want) || top != y+1 || r.Max.Y > 1+f.bodyH() {
-		t.Fatalf("video ditaruh di %v, mau tepat di bawah baris %d", r, y)
+	_, y = f.atPane("ini video")
+	if want := fmt.Sprintf("\x1b[%d;%dH\x1bP", r.Min.Y+1, r.Min.X+1); len(f.raw) != 1 || !strings.Contains(f.raw[0], want) || top+f.player.rows+1 != y || r.Max.Y > f.sy(1)+f.bodyH() {
+		t.Fatalf("video ditaruh di %v mulai baris %d, mau di atas keterangannya di baris %d", r, top, y-1)
 	}
 	next()
-	if len(f.raw) != 2 || len(f.View().Images) != 0 {
+	if len(f.raw) != 2 || len(f.player.strips) != 0 {
 		t.Fatalf("%d perintah, mau satu per gambar tanpa membersihkan layar", len(f.raw))
 	}
 	f.keys("m")
@@ -168,28 +245,27 @@ func TestVideoSixel(t *testing.T) {
 	}
 	f.keys("esc")
 	next()
-	f.scroll(-3) // sebagian gambar terpotong di bawah
+	f.scroll(r.Max.Y - f.sy(1) - f.bodyH() - 3) // sebagian gambar terpotong di bawah
 	f.do(reloadMsg{})
 	if f.raw[len(f.raw)-1] != "bersihkan" {
 		t.Fatal("bekas gambar tertinggal setelah digulir")
 	}
-	if cut, _ := f.place(); cut.Dy() >= r.Dy() || cut.Max.Y > 1+f.bodyH() {
+	if cut, _ := f.place(); cut.Dy() >= r.Dy() || cut.Max.Y > f.sy(1)+f.bodyH() {
 		t.Fatalf("video keluar dari isi chat: %v", cut)
 	}
 	f.run(f.paint())
 	close(step)
-	_, _ = f.Update(f.player.next())
-	if len(f.View().Images) != 1 || !f.painted.Empty() {
-		t.Fatal("gambar terakhir video seharusnya tetap tampil")
+	f.do(f.player.next())
+	if f.player != nil || !f.painted.Empty() || f.raw[len(f.raw)-1] != "bersihkan" {
+		t.Fatal("setelah habis, bekas videonya harus hilang")
 	}
 }
 
 func TestVSCode(t *testing.T) {
 	f := withFiles(t)
 	f.vscode = true
-	f.do(tea.ImageSupportMsg{Protocol: tea.ImageProtocolSixel, CellWidth: 10, CellHeight: 20})
-	f.tap("ini image")
-	if len(f.View().Images) != 0 || !strings.Contains(f.screen(), "▀") {
+	f.sixelOn()
+	if len(f.View().Images) != 0 || !strings.Contains(f.pane(), "▀") {
 		t.Fatal("di VS Code harus memakai blok warna")
 	}
 }
@@ -197,8 +273,37 @@ func TestVSCode(t *testing.T) {
 func TestBlokWarna(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 1, 3))
 	copy(img.Pix, []byte{1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255})
-	if got := blocks(img, 0) + blocks(img, 2); got != "\x1b[38;2;1;2;3;48;2;4;5;6m▀\x1b[0m\x1b[38;2;7;8;9m▀\x1b[0m" {
+	flat := pack(img, 1, 4)
+	if got := blocks(flat, 0) + blocks(flat, 2); got != "\x1b[38;2;1;2;3;48;2;4;5;6m▀\x1b[m\x1b[38;2;7;8;9;48;2;4;3;9m▀\x1b[m" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// Lebih dari 256 warna membuat Bubble Tea menghitung paletnya sendiri, dan itu ratusan milidetik.
+func TestWarnaDiringkas(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for i := range 64 * 64 {
+		copy(img.Pix[i*4:], []byte{uint8(100 + i%64), uint8(i / 64), 200, 255})
+	}
+	flat := pack(img, 64, 64)
+	if len(flat.Palette) > 256 {
+		t.Fatalf("%d warna", len(flat.Palette))
+	}
+	var gap float64
+	for i := range 64 * 64 {
+		a, b := img.NRGBAAt(i%64, i/64), flat.At(i%64, i/64).(color.NRGBA)
+		gap += math.Abs(float64(a.R)-float64(b.R)) / (64 * 64)
+	}
+	if gap > 8 {
+		t.Fatalf("warnanya meleset rata-rata %.1f", gap)
+	}
+}
+
+func TestBuramDariThumbnailRusak(t *testing.T) {
+	for _, thumb := range [][]byte{nil, []byte("bukan jpeg")} {
+		if a, b := fog("x", thumb, 30, 20), fog("x", thumb, 30, 20); a.Rect.Dx() != 30 || string(a.Pix) != string(b.Pix) {
+			t.Fatal("kabutnya harus tetap sama untuk pesan yang sama")
+		}
 	}
 }
 
