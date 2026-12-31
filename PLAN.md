@@ -2,7 +2,7 @@
 
 Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
 
-Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, notifikasi, serta lihat status dan status teks sudah selesai.
+Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, notifikasi, status, dan kirim file sudah selesai.
 
 ## 1. Tujuan
 
@@ -74,7 +74,7 @@ internal/wa/       adapter whatsmeow
 internal/store/    SQLite: migrasi, query, FTS
 internal/ipc/      server dan client socket
 internal/book/     nama kontak dan teks pesan yang aman ditampilkan
-internal/media/    mendekode foto, video, dan suara lewat ffmpeg
+internal/media/    mendekode dan menyiapkan foto, video, dan suara lewat ffmpeg
 internal/cli/      perintah Cobra
 internal/tui/      Bubble Tea
 ```
@@ -84,7 +84,7 @@ internal/tui/      Bubble Tea
 - `session.db`: kunci login. **Siapa pun yang menyalin file ini bisa memakai sesi WhatsApp-nya.** Jangan di-commit atau di-sync ke cloud.
 - `messages.db`: riwayat chat. Bisa dihapus tanpa login ulang, tapi riwayat lama belum tentu bisa ditarik lagi.
 - `wa.lock`, `wa.sock`, `config.json`
-- `media/`: file yang dibuka selama TUI jalan. Dikosongkan saat TUI dibuka dan ditutup.
+- `media/`: file yang dibuka atau disiapkan untuk dikirim selama TUI jalan. Dikosongkan saat TUI dibuka dan ditutup.
 
 ## 4. Skema `messages.db`
 
@@ -215,7 +215,8 @@ Urutan disesuaikan kebutuhan:
 - [x] Media di chat: klik untuk membuka foto, stiker, video, dan suara langsung di terminal. Dokumen dan media lain bisa disimpan ke Downloads.
 - [x] Notifikasi Windows saat jendela whatsli tidak dilihat.
 - [x] Halaman status di TUI: lihat status orang, dan pasang status teks.
-- Kirim media, termasuk foto/video untuk status. Detail grup.
+- [x] Kirim file, termasuk foto/video untuk status: seret ke terminal, klik `[+ File]`, `f`, atau `Ctrl+O`. Satu file sekali kirim.
+- Detail grup.
 - Desain sendiri, menggantikan warna bawaan terminal.
 
 ## 9. Risiko
@@ -248,6 +249,8 @@ Urutan disesuaikan kebutuhan:
 | Login nomor lain saat riwayat lama masih ada | Ditolak sampai `wa logout` |
 | Dipakai sendiri atau dirilis | Sendiri dulu |
 | Notifikasi | Nama dan isi pesan, termasuk dari chat arsip, kecuali yang dibisukan di HP. Cuma saat jendela whatsli tidak dilihat |
-| Foto, video, suara | Baru di-download saat diklik. Butuh `ffmpeg` dan `ffplay` di PATH |
+| Cara mengirim foto dan video | Dipilih tiap kali: biasa (foto 1600 px, video 1280 px), kualitas asli, sekali lihat, atau dokumen. Lokasi dan data EXIF dibuang, kecuali dikirim sebagai dokumen |
+| Jendela pilih file | Jalan di proses terpisah (`wa pilih-file`), karena Windows memuat sekitar 68 MB komponen Explorer yang tidak dilepas lagi |
+| Foto, video, suara | Baru di-download saat diklik. Butuh `ffmpeg`, `ffplay`, dan `ffprobe` di PATH (satu paket) |
 
 **Batas media lama:** WhatsApp menghapus file dari servernya setelah beberapa minggu. whatsli lalu meminta HP mengunggah ulang, tapi sering gagal karena HP sudah tidak punya filenya atau memakai kunci baru.

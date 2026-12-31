@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -58,6 +59,9 @@ type Backend struct {
 	Delete  func(chat, id string, everyone bool) error
 	Forward func(chat, id, to string) error
 
+	SendFile func(chat, replyTo string, o Outgoing) error
+	PickFile func() (path string, err error) // kosong kalau batal
+
 	Fetch    func(ctx context.Context, chat, id string) (path string, err error) // mengunduh file di satu pesan
 	SaveFile func(chat, id string) (path string, err error)                      // menyimpannya ke folder Downloads
 	Notify   func(title, body string)
@@ -68,6 +72,7 @@ type (
 	sentMsg   struct {
 		chat, text string
 		reply      store.Message
+		file       *Outgoing // nil untuk pesan teks. Kalau ada, text adalah caption-nya
 		err        error
 	}
 	markedMsg   struct{ err error }
@@ -147,6 +152,8 @@ type model struct {
 	input   textarea.Model
 	drafts  map[string]string
 	reply   store.Message // ID kosong berarti tidak membalas
+	attach  *attachment   // file yang mau dikirim
+	picking bool          // jendela pilih file sedang terbuka
 	editing store.Message // ID kosong berarti tidak mengedit. Selama mengedit, drafnya disimpan di drafts
 	forward store.Message // pesan yang sedang dipilihkan tujuannya
 	outbox  []sentMsg     // dikirim satu per satu supaya urutannya tidak tertukar
@@ -242,6 +249,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case playMsg:
 		cmd = m.played(msg)
+	case pickedMsg:
+		m.picking = false
+		if m.fail(msg.err); msg.path != "" && msg.chat == m.chat {
+			m.attachFile(msg.path, "")
+		}
+	case tea.PasteMsg:
+		msg.Content = strings.ReplaceAll(msg.Content, "\x00", "") // konsol bawaan Windows menyelipkannya sebelum huruf besar
+		if path, ok := dropped(msg.Content); ok && m.paneShown() && m.popup == nil && m.editing.ID == "" {
+			m.attachFile(path, msg.Content)
+		} else {
+			cmd = m.write(msg)
+		}
 	case incomingMsg:
 		m.notify(store.Message(msg))
 	case tea.MouseClickMsg:
@@ -470,12 +489,8 @@ func (m *model) open(chat string) {
 		m.drafts[m.chat] = m.input.Value()
 	}
 	m.chat, m.msgs, m.lines, m.sel, m.reply = chat, nil, nil, "", store.Message{}
-	m.input.Placeholder = "ketik pesan..."
-	if chat == store.Story+m.Me {
-		m.input.Placeholder = "tulis status..."
-	} else if m.isStory() {
-		m.input.Placeholder = readOnly
-	}
+	m.attach = nil // jangan sampai terkirim ke chat yang salah
+	m.hint()
 	m.setInput(m.drafts[chat])
 	m.bottom()
 }
@@ -577,7 +592,7 @@ func (m *model) startWriting() {
 	if m.chat == "" {
 		return
 	}
-	if m.isStory() && m.chat != store.Story+m.Me {
+	if !m.canWrite() {
 		m.notice = readOnly
 		return
 	}
@@ -624,7 +639,14 @@ func (m *model) settle() {
 
 func (m *model) submit() tea.Cmd {
 	text := strings.TrimRight(m.input.Value(), " \n")
-	if strings.TrimSpace(text) == "" {
+	if m.attach == nil && m.editing.ID == "" {
+		if path, ok := dropped(text); ok {
+			m.setInput("")
+			m.attachFile(path, text)
+			return nil
+		}
+	}
+	if m.attach == nil && strings.TrimSpace(text) == "" {
 		return nil
 	}
 	limit := maxText
@@ -642,16 +664,21 @@ func (m *model) submit() tea.Cmd {
 		}
 		return m.perform(text, func() error { return m.Edit(old.Chat, old.ID, text) })
 	}
-	if m.isStory() { // yang melihat jauh lebih banyak daripada satu chat, jadi tanya dulu
-		m.show(m.paneX()+2, m.bodyH()-3, 0, item{"Pasang, kelihatan ke kontak", func() tea.Cmd { return m.post(text) }}, item{label: "Batal"})
+	if m.attach != nil {
+		m.askFile(text)
 		return nil
 	}
-	return m.post(text)
+	if m.isStory() { // yang melihat jauh lebih banyak daripada satu chat, jadi tanya dulu
+		m.ask(item{"Pasang, kelihatan ke kontak", func() tea.Cmd { return m.post(text, nil) }}, item{label: "Batal"})
+		return nil
+	}
+	return m.post(text, nil)
 }
 
-func (m *model) post(text string) tea.Cmd {
-	m.outbox = append(m.outbox, sentMsg{chat: m.chat, text: text, reply: m.reply})
-	m.reply = store.Message{}
+func (m *model) post(text string, file *Outgoing) tea.Cmd {
+	m.outbox = append(m.outbox, sentMsg{chat: m.chat, text: text, reply: m.reply, file: file})
+	m.reply, m.attach = store.Message{}, nil
+	m.hint()
 	m.setInput("")
 	m.bottom()
 	if len(m.outbox) > 1 {
@@ -663,7 +690,11 @@ func (m *model) post(text string) tea.Cmd {
 func (m *model) sendNext() tea.Cmd {
 	next := m.outbox[0]
 	return func() tea.Msg {
-		next.err = m.Send(next.chat, next.text, next.reply.ID)
+		if next.file == nil {
+			next.err = m.Send(next.chat, next.text, next.reply.ID)
+		} else if err := m.SendFile(next.chat, next.reply.ID, *next.file); err != nil {
+			next.err = fmt.Errorf("%s: %w", filepath.Base(next.file.Path), err)
+		}
 		return next
 	}
 }
@@ -677,6 +708,10 @@ func (m *model) finished(s sentMsg) tea.Cmd {
 		m.giveBack(s.chat, s.text)
 		if s.chat == m.chat && m.reply.ID == "" && m.editing.ID == "" {
 			m.reply = s.reply
+			if s.file != nil && m.attach == nil { // caption-nya jangan sampai terkirim sendirian
+				m.attach, _ = newAttachment(s.file.Path, "")
+				m.hint()
+			}
 			m.settle()
 		}
 	}
@@ -815,12 +850,15 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		case "esc":
 			m.stopEdit()
 			m.input.Blur()
-			m.reply, m.focus = store.Message{}, onChat
+			m.reply, m.attach, m.focus = store.Message{}, nil, onChat
+			m.hint()
 			m.settle()
 			return nil
 		case "pgup", "pgdown":
 			m.pageKey(s)
 			return nil
+		case "ctrl+o":
+			return m.pickFile()
 		}
 		return m.write(k)
 	case onQuery:
@@ -870,6 +908,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			m.focus = onList
 		case "G", "end":
 			m.bottom()
+		case "f":
+			return m.pickFile()
 		case "m", "enter":
 			if _, ok := m.selected(); !ok {
 				m.pick(0)
@@ -1194,6 +1234,9 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 		return nil
 	}
 	if y >= m.bodyH() {
+		if y == m.bodyH() && e.Button == tea.MouseLeft && m.overButton(e.X) {
+			return m.pickFile()
+		}
 		if e.Button == tea.MouseLeft {
 			m.startWriting()
 		}

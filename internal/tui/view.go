@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -55,6 +56,9 @@ func (m *model) paneShown() bool {
 func (m *model) bodyH() int {
 	h := m.h - 3 - m.input.Height()
 	if m.reply.ID != "" || m.editing.ID != "" {
+		h--
+	}
+	if m.attach != nil {
 		h--
 	}
 	return max(0, h)
@@ -384,14 +388,24 @@ func (m *model) viewPane() []string {
 			rule = fmt.Sprintf("── %d belum dibaca, G: ke pesan terbaru ", n)
 		}
 	}
-	rule = ansi.Truncate(rule, w, "")
-	put(h+1, faint.Render(rule+strings.Repeat("─", max(0, w-ansi.StringWidth(rule)))))
+	button := ""
+	if m.hasButton() {
+		button = cyan.Render(fileButton) + faint.Render("─")
+	}
+	room := w - ansi.StringWidth(button)
+	rule = ansi.Truncate(rule, room, "")
+	put(h+1, faint.Render(rule+strings.Repeat("─", max(0, room-ansi.StringWidth(rule))))+button)
 	y := h + 2
 	if m.reply.ID != "" {
 		put(y, cyan.Render(ansi.Truncate(" Balas "+m.book.Sender(m.reply)+": "+oneLine(book.Body(m.reply)), w, "…")))
 		y++
 	} else if m.editing.ID != "" {
 		put(y, cyan.Render(ansi.Truncate(" Edit: "+oneLine(m.editing.Text), w, "…")))
+		y++
+	}
+	if a := m.attach; a != nil {
+		name := book.Clean(filepath.Base(a.path))
+		put(y, cyan.Render(ansi.Truncate(" Kirim ke "+m.book.Name(m.chat)+": "+name+" ("+a.size+")", w, "…")))
 		y++
 	}
 	for i, s := range strings.Split(m.input.View(), "\n") {
@@ -422,8 +436,8 @@ func (m *model) viewStatus() string {
 	}
 	help := faint.Render(map[focus]string{
 		onList:  "j/k gerak  Enter buka  / cari  q keluar",
-		onChat:  "i tulis  j/k pilih  m menu  PgUp/PgDn gulir  / cari  Esc daftar  q keluar",
-		onInput: "Enter kirim  Shift+Enter baris baru  Esc selesai",
+		onChat:  "i tulis  f file  j/k pilih  m menu  PgUp/PgDn gulir  / cari  Esc daftar  q keluar",
+		onInput: "Enter kirim  Shift+Enter baris baru  Ctrl+O file  Esc selesai",
 		onQuery: "Enter cari  Esc batal",
 		onHits:  "j/k pilih  Enter buka  / cari lagi  Esc tutup",
 	}[m.focus])

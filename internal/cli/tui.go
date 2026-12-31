@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -14,6 +16,13 @@ import (
 	"whatsli/internal/tui"
 	"whatsli/internal/wa"
 )
+
+// pickCmd dijalankan TUI sebagai proses terpisah, lihat app.PickFile.
+var pickCmd = &cobra.Command{Use: "pilih-file", Hidden: true, RunE: func(*cobra.Command, []string) error {
+	path, err := app.PickFile()
+	fmt.Print(path)
+	return err
+}}
 
 // openTUI mengambil alih koneksi dari `wa sync --follow`, tapi tidak dari TUI lain.
 func openTUI(cmd *cobra.Command, _ []string) error {
@@ -51,6 +60,17 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 			Edit:     func(chat, id, text string) error { return c.Edit(ctx, chat, id, text) },
 			Delete:   func(chat, id string, everyone bool) error { return c.Delete(ctx, chat, id, everyone) },
 			Forward:  func(chat, id, to string) error { return c.Forward(ctx, chat, id, to) },
+			SendFile: func(chat, replyTo string, o tui.Outgoing) error {
+				return c.SendFile(ctx, chat, replyTo, wa.File{Path: o.Path, Caption: o.Caption, Kind: o.Kind, Full: o.Full, Once: o.Once})
+			},
+			PickFile: func() (string, error) {
+				exe, err := os.Executable()
+				if err != nil {
+					return "", err
+				}
+				out, err := exec.CommandContext(ctx, exe, pickCmd.Name()).Output()
+				return string(out), err
+			},
 			Fetch: func(ctx context.Context, chat, id string) (string, error) {
 				path, _, err := c.Download(ctx, chat, id)
 				return path, err

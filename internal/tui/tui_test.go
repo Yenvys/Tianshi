@@ -25,6 +25,7 @@ type fake struct {
 	did   []string
 	raw   []string // yang ditulis langsung ke terminal
 	err   error
+	pick  string // file yang dipilih di jendela Windows
 }
 
 func start(t *testing.T, w, h int) *fake {
@@ -89,7 +90,12 @@ func start(t *testing.T, w, h int) *fake {
 			f.did = append(f.did, fmt.Sprint("delete ", id, " ", all))
 			return db.Delete(chat, id)
 		},
-		Forward: func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
+		SendFile: func(chat, reply string, o Outgoing) error {
+			f.sent = append(f.sent, fmt.Sprintf("%s|%s|%s %q asli=%v sekali=%v|%s", chat, filepath.Base(o.Path), o.Kind, o.Caption, o.Full, o.Once, reply))
+			return f.err
+		},
+		PickFile: func() (string, error) { return f.pick, nil },
+		Forward:  func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +120,7 @@ func (f *fake) run(cmd tea.Cmd) {
 		for _, c := range m {
 			f.run(c)
 		}
-	case sentMsg, markedMsg, doneMsg, playMsg:
+	case sentMsg, markedMsg, doneMsg, playMsg, pickedMsg:
 		f.do(m)
 	case tea.RawMsg:
 		f.raw = append(f.raw, fmt.Sprint(m.Msg))

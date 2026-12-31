@@ -21,34 +21,48 @@ func (c *Client) Send(ctx context.Context, chat, text, replyTo string) (string, 
 	if text == "" {
 		return "", errors.New("pesannya kosong")
 	}
-	if chat == store.Story+c.canon(c.wm.Store.GetJID()) {
-		if !c.wm.WaitForConnection(30 * time.Second) {
-			return "", errOffline
-		}
-		return c.post(ctx, types.StatusBroadcastJID, chat, storyText(text)) // yang bisa melihat ikut setelan privasi status di HP
-	}
-	to, secs, err := c.recipient(ctx, chat)
+	to, info, err := c.outgoing(ctx, chat, replyTo)
 	if err != nil {
 		return "", err
 	}
-	msg, info := &waE2E.Message{Conversation: &text}, &waE2E.ContextInfo{}
+	msg := &waE2E.Message{Conversation: &text}
+	if to == types.StatusBroadcastJID {
+		msg = storyText(text)
+	} else if info != nil {
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: info}}
+	}
+	return c.post(ctx, to, chat, msg)
+}
+
+// outgoing memeriksa tujuan, menunggu koneksi, dan menyiapkan kutipan dan timer pesan sementara. info nil kalau tidak perlu.
+func (c *Client) outgoing(ctx context.Context, chat, replyTo string) (to types.JID, info *waE2E.ContextInfo, err error) {
+	if chat == store.Story+c.canon(c.wm.Store.GetJID()) { // yang bisa melihat ikut setelan privasi status di HP
+		if !c.wm.WaitForConnection(30 * time.Second) {
+			return to, nil, errOffline
+		}
+		return types.StatusBroadcastJID, nil, nil
+	}
+	to, secs, err := c.recipient(ctx, chat)
+	if err != nil {
+		return to, nil, err
+	}
 	if replyTo != "" {
 		quoted, ok, err := c.DB.Get(chat, replyTo)
 		if err != nil {
-			return "", err
+			return to, nil, err
 		}
 		if !ok || quoted.Revoked {
-			return "", errGone
+			return to, nil, errGone
 		}
 		info = quote(quoted)
 	}
 	if secs > 0 { // chat ini memakai pesan sementara, jadi pesan kita ikut timernya
+		if info == nil {
+			info = &waE2E.ContextInfo{}
+		}
 		info.Expiration = proto.Uint32(uint32(secs))
 	}
-	if replyTo != "" || secs > 0 {
-		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: info}}
-	}
-	return c.post(ctx, to, chat, msg)
+	return to, info, nil
 }
 
 var errOffline = errors.New("tidak bisa tersambung ke WhatsApp")
@@ -87,8 +101,8 @@ func (c *Client) recipient(ctx context.Context, chat string) (to types.JID, secs
 // post menyimpan msg sebagai pesan kita, mengirimnya, lalu mencatat hasilnya.
 func (c *Client) post(ctx context.Context, to types.JID, chat string, msg *waE2E.Message) (string, error) {
 	now := time.Now()
-	m, _ := c.convert(&events.Message{Message: msg, Info: types.MessageInfo{
-		MessageSource: types.MessageSource{Chat: to, Sender: c.wm.Store.GetJID(), IsFromMe: true}, ID: c.wm.GenerateMessageID(), Timestamp: now}})
+	m, _ := c.convert((&events.Message{RawMessage: msg, Info: types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: to, Sender: c.wm.Store.GetJID(), IsFromMe: true}, ID: c.wm.GenerateMessageID(), Timestamp: now}}).UnwrapRaw())
 	m.Chat, m.Status = chat, store.StatusPending
 	if err := c.DB.Save(m); err != nil {
 		return "", err

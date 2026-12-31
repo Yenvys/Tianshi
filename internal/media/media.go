@@ -34,7 +34,7 @@ func command(ctx context.Context, name string, args ...string) (*exec.Cmd, error
 // File ini dari orang lain. Tanpa batasan ini, isinya bisa berupa daftar putar yang menyuruh ffmpeg membuka
 // alamat internet, atau \\komputer\folder yang membuat Windows mengirim data login.
 var safe = []string{"-protocol_whitelist", "file", "-format_whitelist",
-	"mov,matroska,ogg,mp3,aac,wav,amr,gif,image2,jpeg_pipe,png_pipe,webp_pipe,webp,webp_anim"}
+	"mov,matroska,avi,ogg,mp3,aac,wav,amr,gif,image2,jpeg_pipe,png_pipe,webp_pipe,bmp_pipe,webp,webp_anim"}
 
 // job mematikan semua isinya saat whatsli berakhir, juga kalau terminalnya langsung ditutup.
 var job = sync.OnceValue(func() windows.Handle {
