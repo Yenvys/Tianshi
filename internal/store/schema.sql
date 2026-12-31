@@ -1,0 +1,50 @@
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- owner: nomor pemilik riwayat ini
+
+CREATE TABLE chats (
+  jid            TEXT PRIMARY KEY,
+  name           TEXT NOT NULL DEFAULT '',            -- cuma grup; nama kontak ada di store whatsmeow
+  last_ts        INTEGER NOT NULL DEFAULT 0,
+  unread         INTEGER NOT NULL DEFAULT 0,
+  pinned         INTEGER NOT NULL DEFAULT 0,
+  archived       INTEGER NOT NULL DEFAULT 0,
+  muted_until    INTEGER NOT NULL DEFAULT 0,
+  ephemeral_secs INTEGER NOT NULL DEFAULT 0           -- timer pesan sementara, dipakai saat mengirim
+);
+CREATE INDEX chats_recent ON chats (archived, pinned DESC, last_ts DESC);
+
+CREATE TABLE messages (
+  rowid      INTEGER PRIMARY KEY,
+  chat_jid   TEXT NOT NULL REFERENCES chats(jid) ON DELETE CASCADE,
+  id         TEXT NOT NULL,
+  sender_jid TEXT NOT NULL,
+  from_me    INTEGER NOT NULL,
+  ts         INTEGER NOT NULL,
+  kind       TEXT NOT NULL,                 -- text | image | video | audio | doc | sticker | viewonce | other
+  text       TEXT NOT NULL DEFAULT '',      -- isi pesan atau caption
+  quoted_id  TEXT NOT NULL DEFAULT '',
+  status     INTEGER NOT NULL DEFAULT 0,    -- diisi mulai M2: pending, sent, delivered, read, failed
+  edited_ts  INTEGER NOT NULL DEFAULT 0,
+  revoked    INTEGER NOT NULL DEFAULT 0,
+  expires_ts INTEGER NOT NULL DEFAULT 0,    -- 0 = tidak kedaluwarsa
+  media      BLOB,                          -- protobuf pesannya, bukan isi filenya
+  UNIQUE (chat_jid, sender_jid, id)
+);
+CREATE INDEX messages_page ON messages (chat_jid, ts DESC, rowid DESC);
+CREATE INDEX messages_expiry ON messages (expires_ts) WHERE expires_ts > 0;
+
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+  text, content='messages', content_rowid='rowid', tokenize='unicode61'
+);
+CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+  INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+
+-- Blob history sync yang belum selesai diproses. Dihapus setelah semua pesannya tersimpan.
+CREATE TABLE pending_history (id TEXT PRIMARY KEY, notif BLOB NOT NULL);

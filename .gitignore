@@ -1,0 +1,6 @@
+/bin/
+# session.db = kunci login WhatsApp
+*.db
+*.db-*
+wa.lock
+wa.sock

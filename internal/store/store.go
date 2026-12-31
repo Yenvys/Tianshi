@@ -1,0 +1,254 @@
+// Package store menyimpan chat dan pesan di SQLite. Build wajib pakai -tags sqlite_fts5.
+package store
+
+import (
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+//go:embed schema.sql
+var schema string
+
+const version = 1
+
+type DB struct{ *sql.DB }
+
+type Chat struct {
+	JID           string
+	Name          string
+	Unread        int
+	Pinned        bool
+	Archived      bool
+	MutedUntil    int64
+	EphemeralSecs int64
+}
+
+type Message struct {
+	Chat, Sender, ID string
+	FromMe           bool
+	TS               int64
+	Kind, Text       string
+	QuotedID         string
+	ExpiresTS        int64 // 0 = tidak kedaluwarsa
+	Media            []byte
+}
+
+// OpenSQLite dipakai juga untuk session.db. Setelan ada di DSN supaya kena ke semua koneksi di pool.
+func OpenSQLite(path string, cacheKB int) (*sql.DB, error) {
+	db, err := sql.Open("sqlite3", fmt.Sprintf(
+		"%s?_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=on&_busy_timeout=5000&_txlock=immediate&_cache_size=-%d", path, cacheKB))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(2)
+	return db, nil
+}
+
+func Open(path string) (*DB, error) {
+	conn, err := OpenSQLite(path, 2048)
+	if err != nil {
+		return nil, err
+	}
+	db := &DB{conn}
+	if err := db.migrate(); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("buka %s: %w", path, err)
+	}
+	return db, nil
+}
+
+func (db *DB) migrate() error {
+	return db.tx(func(tx *sql.Tx) error {
+		var v int
+		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+			return err
+		}
+		switch v {
+		case version:
+			return nil
+		case 0:
+			_, err := tx.Exec(schema + fmt.Sprintf(`; PRAGMA user_version = %d`, version))
+			return err
+		}
+		return fmt.Errorf("versi database %d tidak dikenal (whatsli ini memakai versi %d)", v, version)
+	})
+}
+
+func (db *DB) tx(fn func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// insert melewati pesan yang sudah ada dan melaporkan apakah pesannya baru.
+func insert(tx *sql.Tx, m Message) (bool, error) {
+	res, err := tx.Exec(`INSERT INTO messages (chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, expires_ts, media)
+		VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (chat_jid, sender_jid, id) DO NOTHING`,
+		m.Chat, m.Sender, m.ID, m.FromMe, m.TS, m.Kind, m.Text, m.QuotedID, m.ExpiresTS, m.Media)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	_, err = tx.Exec(`UPDATE chats SET last_ts = max(last_ts, ?) WHERE jid = ?`, m.TS, m.Chat)
+	return true, err
+}
+
+// Save menyimpan satu pesan yang baru masuk atau baru terkirim.
+func (db *DB) Save(m Message) error {
+	return db.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO chats (jid) VALUES (?) ON CONFLICT DO NOTHING`, m.Chat); err != nil {
+			return err
+		}
+		added, err := insert(tx, m)
+		if err != nil || !added {
+			return err
+		}
+		q := `UPDATE chats SET unread = unread + 1 WHERE jid = ?`
+		if m.FromMe {
+			q = `UPDATE chats SET unread = 0 WHERE jid = ?`
+		}
+		_, err = tx.Exec(q, m.Chat)
+		return err
+	})
+}
+
+// SaveHistory menyimpan satu chat dari history sync. Unread chat yang sudah ada tidak ditimpa,
+// karena pesan langsung bisa datang lebih dulu.
+func (db *DB) SaveHistory(c Chat, msgs []Message) error {
+	return db.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO chats (jid, name, unread, pinned, archived, muted_until, ephemeral_secs) VALUES (?,?,?,?,?,?,?)
+			ON CONFLICT (jid) DO UPDATE SET name = coalesce(nullif(excluded.name, ''), name), pinned = excluded.pinned,
+				archived = excluded.archived, muted_until = excluded.muted_until, ephemeral_secs = excluded.ephemeral_secs`,
+			c.JID, c.Name, c.Unread, c.Pinned, c.Archived, c.MutedUntil, c.EphemeralSecs); err != nil {
+			return err
+		}
+		for _, m := range msgs {
+			if _, err := insert(tx, m); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Edit menimpa isi pesan. Hanya pengirim aslinya yang bisa.
+func (db *DB) Edit(chat, sender, id, text string, ts int64) error {
+	_, err := db.Exec(`UPDATE messages SET text = ?, edited_ts = ? WHERE chat_jid = ? AND sender_jid = ? AND id = ? AND revoked = 0`,
+		text, ts, chat, sender, id)
+	return err
+}
+
+// Revoke mengosongkan isi pesan yang ditarik.
+func (db *DB) Revoke(chat, sender, id string) error {
+	_, err := db.Exec(`UPDATE messages SET revoked = 1, text = '', media = NULL WHERE chat_jid = ? AND sender_jid = ? AND id = ?`,
+		chat, sender, id)
+	return err
+}
+
+func (db *DB) MarkRead(chat string) error {
+	_, err := db.Exec(`UPDATE chats SET unread = 0 WHERE jid = ?`, chat)
+	return err
+}
+
+func (db *DB) SetName(chat, name string) error {
+	_, err := db.Exec(`INSERT INTO chats (jid, name) VALUES (?, ?) ON CONFLICT (jid) DO UPDATE SET name = excluded.name`, chat, name)
+	return err
+}
+
+func (db *DB) SetEphemeral(chat string, secs int64) error {
+	_, err := db.Exec(`INSERT INTO chats (jid, ephemeral_secs) VALUES (?, ?)
+		ON CONFLICT (jid) DO UPDATE SET ephemeral_secs = excluded.ephemeral_secs`, chat, secs)
+	return err
+}
+
+func (db *DB) PurgeExpired() error {
+	_, err := db.Exec(`DELETE FROM messages WHERE expires_ts > 0 AND expires_ts <= ?`, time.Now().Unix())
+	return err
+}
+
+// LIDs mengembalikan semua LID yang masih dipakai sebagai chat atau pengirim.
+func (db *DB) LIDs() ([]string, error) {
+	rows, err := db.Query(`SELECT jid FROM chats WHERE jid LIKE '%@lid' UNION SELECT sender_jid FROM messages WHERE sender_jid LIKE '%@lid'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var jid string
+		if err := rows.Scan(&jid); err != nil {
+			return nil, err
+		}
+		out = append(out, jid)
+	}
+	return out, rows.Err()
+}
+
+// MergeJID memindahkan semua milik old ke new. Pesan yang sudah ada di new tidak digandakan.
+func (db *DB) MergeJID(old, new string) error {
+	return db.tx(func(tx *sql.Tx) error {
+		for _, s := range []struct {
+			q    string
+			args []any
+		}{
+			{`INSERT INTO chats SELECT ?, name, last_ts, unread, pinned, archived, muted_until, ephemeral_secs FROM chats WHERE jid = ?
+				ON CONFLICT (jid) DO UPDATE SET last_ts = max(last_ts, excluded.last_ts), unread = unread + excluded.unread`, []any{new, old}},
+			{`UPDATE OR IGNORE messages SET chat_jid = ? WHERE chat_jid = ?`, []any{new, old}},
+			{`UPDATE OR IGNORE messages SET sender_jid = ? WHERE sender_jid = ?`, []any{new, old}},
+			{`DELETE FROM messages WHERE sender_jid = ?`, []any{old}},
+			{`DELETE FROM chats WHERE jid = ?`, []any{old}},
+		} {
+			if _, err := tx.Exec(s.q, s.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (db *DB) AddPending(id string, notif []byte) error {
+	_, err := db.Exec(`INSERT INTO pending_history (id, notif) VALUES (?, ?) ON CONFLICT DO NOTHING`, id, notif)
+	return err
+}
+
+// NextPending mengembalikan id kosong kalau antreannya habis.
+func (db *DB) NextPending() (id string, notif []byte, err error) {
+	err = db.QueryRow(`SELECT id, notif FROM pending_history ORDER BY rowid LIMIT 1`).Scan(&id, &notif)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return id, notif, err
+}
+
+func (db *DB) DonePending(id string) error {
+	_, err := db.Exec(`DELETE FROM pending_history WHERE id = ?`, id)
+	return err
+}
+
+// Owner adalah nomor pemilik riwayat ini, kosong kalau belum pernah login.
+func (db *DB) Owner() (owner string, err error) {
+	err = db.QueryRow(`SELECT value FROM meta WHERE key = 'owner'`).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return owner, err
+}
+
+func (db *DB) SetOwner(owner string) error {
+	_, err := db.Exec(`INSERT INTO meta VALUES ('owner', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, owner)
+	return err
+}

@@ -1,0 +1,227 @@
+# whatsli: client WhatsApp untuk terminal
+
+Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
+
+Status: M0 dan M1 selesai, diuji dengan akun asli. Berikutnya M2.
+
+## 1. Tujuan
+
+- Chat harian dari terminal: baca, balas, cari.
+- Bisa di-script: `wa send`, `wa search --json`.
+- Enteng saat dibiarkan terbuka seharian.
+- Lihat dan bikin status dari halaman khusus di TUI (M5).
+
+**Tidak dikerjakan:** blast/bulk message, auto-reply, telepon/video call, multi-akun, channel.
+
+### Target resource
+
+Berdasarkan benchmark kecil tanpa login (DB kosong, history sync buatan): idle 5,5-7,2 MB, idle + TUI 7,9-8,7 MB, puncak history sync 30-31 MB dengan kode streaming asli (20 ribu pesan, termasuk tulis ke SQLite). Dipastikan lagi dengan akun asli di M3.
+
+| Kondisi | RAM (private working set) | CPU |
+|---|---|---|
+| TUI idle | < 20 MB | ~0% |
+| `wa sync --follow` idle | < 15 MB | ~0% |
+| Puncak saat history sync pertama | < 40 MB, lalu turun lagi | bebas |
+| `wa search` (tanpa koneksi) | < 20 MB | selesai < 200 ms |
+
+## 2. Stack
+
+| Bagian | Pilihan | Alasan |
+|---|---|---|
+| Bahasa | Go, versi stabil terbaru | Library WhatsApp paling matang |
+| Protokol | `go.mau.fi/whatsmeow` | WebSocket langsung, tanpa browser |
+| TUI | `charm.land/bubbletea/v2` | Renderer berbasis cell |
+| CLI | `github.com/spf13/cobra` | Subcommand, help, completion |
+| Database | `github.com/mattn/go-sqlite3` + FTS5 | SQLite C asli |
+
+**Catatan SQLite di Windows.** Driver ini butuh CGO, jadi perlu `gcc`. Alternatifnya `modernc.org/sqlite`: tanpa `gcc`, tapi umumnya lebih lambat. Driver cuma disentuh di `internal/store`, jadi gampang ditukar kalau `gcc` merepotkan.
+
+## 3. Arsitektur
+
+```
+ wa (TUI)      wa send       wa search / chats / read
+    |             |                    |
+    |      ada pemegang koneksi?       |
+    |       ya /        \ tidak        |
+    |   titip lewat   konek sendiri,   |
+    |     socket      kirim, keluar    |
+    v         v           v            v
+ +----------------------------+   +-------------+
+ | core: whatsmeow            |-->| messages.db |
+ | (maksimal satu proses)     |   +-------------+
+ +----------------------------+
+              |
+         session.db
+```
+
+### Aturan yang tidak boleh dilanggar
+
+1. **Hanya satu proses yang terhubung ke WhatsApp.** Dua koneksi dengan sesi yang sama akan saling memutus. Dijaga dengan lock file.
+2. **Setiap proses yang terhubung wajib menyimpan pesan masuk**, termasuk `wa send` yang cuma sebentar. Caranya: `SynchronousAck` (server baru diberi tahu setelah pesan tersimpan) dan `EnableDecryptedEventBuffer` (hasil dekripsi disimpan dulu, karena satu pesan hanya bisa didekripsi sekali). `wa send` tetap menunggu antrean selesai, dengan batas waktu.
+3. **Perintah baca tidak pernah terhubung.** `search`, `chats`, dan `read` cuma membuka SQLite.
+4. **Hanya `internal/wa` yang boleh import whatsmeow.** Perubahan API library berhenti di satu package.
+
+IPC memakai Unix socket, yang didukung Windows 10 ke atas. Isinya JSON per baris.
+
+**Perebutan koneksi:** kalau TUI dibuka saat `wa sync --follow` jalan, TUI meminta `sync` berhenti lewat socket lalu mengambil alih. `sync` tidak menyala lagi sendiri. Kalau pemegangnya TUI lain, TUI kedua ditolak.
+
+### Struktur folder
+
+```
+cmd/wa/            entry point
+internal/app/      siklus hidup, lock, pilih IPC atau koneksi langsung
+internal/wa/       adapter whatsmeow
+internal/store/    SQLite: migrasi, query, FTS
+internal/ipc/      server dan client socket
+internal/cli/      perintah Cobra
+internal/tui/      Bubble Tea
+```
+
+### Lokasi data: `%LOCALAPPDATA%\whatsli\`
+
+- `session.db`: kunci login. **Siapa pun yang menyalin file ini bisa memakai sesi WhatsApp-nya.** Jangan di-commit atau di-sync ke cloud.
+- `messages.db`: riwayat chat. Bisa dihapus tanpa login ulang, tapi riwayat lama belum tentu bisa ditarik lagi.
+- `wa.lock`, `wa.sock`, `config.json`, `media/`
+
+## 4. Skema `messages.db`
+
+Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA user_version`.
+
+- **Scroll** memakai posisi terakhir `(ts, rowid)`, bukan `OFFSET`, supaya riwayat panjang tetap cepat.
+- **Nama kontak** diambil dari store whatsmeow, tidak disalin.
+- **Dua identitas.** Satu orang bisa muncul sebagai nomor telepon dan sebagai LID. JID disamakan di `internal/wa` sebelum disimpan, supaya chat tidak terbelah dua. Bentuk bakunya nomor telepon. LID yang nomornya baru diketahui belakangan digabung lewat `MergeJID`.
+- **Pesan yang ditarik** dikosongkan isinya, **pesan sementara** dihapus saat kedaluwarsa, **pesan yang diedit** menimpa versi lama. Selain itu riwayat disimpan selamanya.
+- **Pesan sekali lihat** hanya jadi penanda, medianya tidak disimpan.
+- **Status** disimpan sementara maksimal 24 jam, tidak masuk riwayat dan pencarian. Skemanya dibuat di M5.
+
+## 5. Perintah CLI
+
+| Perintah | Fungsi | Terhubung? |
+|---|---|---|
+| `wa` | Buka TUI | ya |
+| `wa login [--phone 62...]` | QR atau kode pairing | ya |
+| `wa logout` | Cabut perangkat, hapus sesi dan riwayat lokal setelah konfirmasi. Chat di HP tidak tersentuh | ya |
+| `wa send <tujuan> <teks>` | Kirim. Teks `-` berarti baca dari stdin | ya / titip |
+| `wa sync [--follow]` | Tarik pesan baru, atau tetap tersambung | ya |
+| `wa chats` | Daftar chat | tidak |
+| `wa read <chat> [-n 50]` | Tampilkan pesan | tidak |
+| `wa search <kata> [--chat x]` | Cari di riwayat lokal | tidak |
+| `wa status` | Login, pemegang koneksi, ukuran DB, RAM | tidak |
+
+- Perintah baca punya `--json`, satu objek per baris.
+- `wa send budi` **tidak pernah menebak**. Kalau yang cocok lebih dari satu, tampilkan daftarnya dan keluar dengan error.
+
+## 6. TUI
+
+```
++- Chat ---------------+- Budi ------------------------------+
+| > Budi          12:58|                                     |
+|   Keluarga (3)  12:40|  12:55 Budi  jadi ntar malem?       |
+|   Kantor        11:02|  12:58 Gw    jadi, jam 8        vv  |
+|                      |                                     |
+|                      +-------------------------------------+
+|                      | > ketik pesan...                    |
++----------------------+-------------------------------------+
+ tersambung   i tulis   / cari   q keluar
+```
+
+- `j`/`k` gerak, `Enter` buka, `i` tulis, `Esc` kembali, `/` cari, `q` keluar.
+- Lebar di bawah 80 kolom: satu panel saja.
+
+## 7. Aturan hemat resource
+
+**RAM**
+- Hanya chat yang terbuka yang ada di memori, maksimal 100 pesan.
+- **History sync di-streaming, tidak memakai `DownloadHistorySync`.** Fungsi bawaan itu menaruh data terkompresi, hasil dekompresi, dan hasil parse di RAM bersamaan (puncak 125-139 MB di benchmark). Gantinya:
+  1. Pasang `ManualHistorySyncDownload = true`. Notifikasinya dicatat di `pending_history` sebelum server diberi tahu, jadi aman kalau proses mati di tengah jalan.
+  2. Download blob ke file sementara dengan `DownloadToFile`, lalu dekompresi sambil dibaca.
+  3. Baca dua kali: pertama semua data selain chat (terutama mapping nomor-LID), lalu chat satu per satu.
+  4. Tiap potongan disuapkan ke `DownloadHistorySync` sebagai payload inline. Dengan begitu whatsmeow tetap menyimpan data internalnya sendiri, dan kita tidak menyalin langkah itu.
+  5. Hapus file sementara dan catatan antrean, lalu `debug.FreeOSMemory()` sekali.
+- SQLite: maksimal 2 koneksi per database. `cache_size` 2 MB per koneksi untuk `messages.db`, 512 KB untuk `session.db`. Dipasang lewat DSN (`_cache_size=`), karena `PRAGMA` biasa hanya kena ke satu koneksi di pool.
+- `GOGC` dan `GOMEMLIMIT` dibiarkan default. Di benchmark, `GOGC=50` + `GOMEMLIMIT=30MiB` tidak menurunkan RAM idle, dan membuat CPU history sync bawaan naik sekitar 4x.
+- Media cuma di-download saat diminta, langsung ke disk.
+
+**CPU**
+- Tidak ada ticker saat idle: tanpa spinner, dan kedip kursor diserahkan ke terminal.
+- FPS dibatasi 30. Pesan yang datang beruntun digabung dalam jendela 50-100 ms.
+- SQLite: WAL, `synchronous=NORMAL`, tulis per batch.
+
+## 8. Tahapan
+
+Lanjut ke tahap berikutnya hanya kalau syarat selesainya terpenuhi.
+
+### M0: Toolchain dan kerangka
+- [x] Install Go: `scoop install go`
+- [x] Cek `gcc --version`. Kalau tidak ketemu, masukkan `mingw64\bin` ke PATH atau `scoop install mingw`
+- [x] `git init`, `go mod init`, `.gitignore`, struktur folder
+
+**Selesai kalau:** `wa --version` jalan, dan program kecil bisa membuat tabel FTS5.
+
+```powershell
+$env:CGO_ENABLED = "1"
+go build -tags sqlite_fts5 -ldflags "-s -w" -o bin/wa.exe ./cmd/wa
+```
+
+### M1: Login dan simpan pesan
+- [x] `wa login` (QR dan kode pairing), `wa logout`
+- [x] Lock file, migrasi database, `wa sync --follow`
+- [x] History sync streaming (bagian 7), dites dengan membandingkan hasilnya ke parse utuh untuk blob yang sama
+- [x] Pesan teks, normalisasi JID
+
+**Selesai kalau:** restart tidak perlu login ulang, pesan yang masuk saat whatsli mati muncul setelah `wa sync`, dan tidak ada pesan ganda.
+
+### M2: CLI
+- [ ] Ambil teks dari pesan tombol/interaktif (bot, akun bisnis), termasuk yang sudah tersimpan sebagai `other`
+- [ ] `chats`, `read`, `search`, `status`, `--json`
+- [ ] `send` lewat koneksi langsung
+- [ ] IPC, lalu `send` titip ke `sync --follow`
+
+**Selesai kalau:** `wa send` berhasil di kedua jalur, dan pesan yang masuk saat `wa send` berjalan tetap tersimpan.
+
+### M3: Ukur resource
+- [ ] Catat RAM idle, puncak history sync, dan CPU selama 10 menit idle
+- [ ] Ukur dengan akun asli, termasuk `wa search`. Ubah `GOGC`/`GOMEMLIMIT` hanya kalau target meleset
+- [ ] Simpan hasilnya di `docs/bench.md`
+
+**Selesai kalau:** target di bagian 1 tercapai, atau direvisi dengan alasan yang jelas. Kalau meleset jauh, cari penyebabnya sebelum mulai TUI.
+
+### M4: TUI dasar
+- [ ] Daftar chat, isi chat, kirim, scroll ke riwayat lama
+- [ ] Unread, status terkirim/dibaca, status koneksi
+- [ ] Pencarian
+
+**Selesai kalau:** bisa dipakai chat teks seharian dan target RAM/CPU masih tercapai.
+
+### M5: Kelengkapan
+Urutan disesuaikan kebutuhan:
+- Media di chat: dibuka langsung di terminal. Foto digambar dengan blok warna (jalan di semua terminal), atau Sixel kalau terminalnya mendukung.
+- Halaman status di TUI: lihat, lalu bikin status teks, lalu foto/video.
+- Reply, reaction, edit/hapus, kirim media, detail grup, notifikasi Windows.
+
+## 9. Risiko
+
+| Risiko | Penanganan |
+|---|---|
+| **Nomor diblokir.** Client tidak resmi melanggar ToS WhatsApp | Nomor cadangan selama development, tanpa fitur massal |
+| Protokol berubah, whatsmeow perlu di-update | Versi dikunci di `go.mod`, di-update berkala. Tampilkan pesan jelas kalau client dianggap usang |
+| `session.db` bocor | Simpan di folder user, masuk `.gitignore`, `wa logout` mencabut sesi |
+| History sync membuat RAM melonjak | Streaming per chat, diukur di M3 |
+| Bikin status masih eksperimental di whatsmeow, bisa gagal kalau kontak banyak | Dikerjakan terakhir, mulai dari teks |
+| CGO bermasalah di Windows | Tukar ke `modernc.org/sqlite` |
+
+**Testing:** `store` diuji dengan database sementara, `wa` dengan contoh event, `tui` dengan model tanpa koneksi. Tidak ada tes otomatis ke server WhatsApp.
+
+## 10. Keputusan
+
+| Pertanyaan | Keputusan |
+|---|---|
+| Nomor untuk tes | Nomor cadangan sampai M4 stabil |
+| Riwayat saat login pertama | Terbaru saja, bukan full sync |
+| Chat yang disimpan | Pribadi dan grup. Channel dibuang |
+| Centang biru saat chat dibuka | Ya, bisa dimatikan di config. Berlaku juga untuk "sudah dilihat" di status |
+| Tampil "online" saat TUI terbuka | Tidak. Setelah konek kirim `unavailable` sekali supaya nama tetap muncul di orang lain |
+| Login nomor lain saat riwayat lama masih ada | Ditolak sampai `wa logout` |
+| Dipakai sendiri atau dirilis | Sendiri dulu |
+
+**Masih terbuka, sebelum M5:** cara memutar video di terminal. Memutar penuh butuh `ffmpeg` dan memakan CPU, jadi berbenturan dengan prioritas utama.
