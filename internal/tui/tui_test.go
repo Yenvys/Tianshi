@@ -26,6 +26,10 @@ type fake struct {
 	raw   []string // yang ditulis langsung ke terminal
 	err   error
 	pick  string // file yang dipilih di jendela Windows
+
+	detail store.About
+	asked  int   // berapa kali detail diambil
+	gone   error // jawaban saat mengambil detail
 }
 
 func start(t *testing.T, w, h int) *fake {
@@ -95,7 +99,20 @@ func start(t *testing.T, w, h int) *fake {
 			return f.err
 		},
 		PickFile: func() (string, error) { return f.pick, nil },
-		Forward:  func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
+		About: func(string) (store.About, error) {
+			f.asked++
+			return f.detail, errors.Join(f.err, f.gone)
+		},
+		Rename: func(chat, name string) error {
+			f.did = append(f.did, "rename "+chat+" "+name)
+			return db.SetName(chat, name)
+		},
+		SetMember: func(chat, who string, in bool) error {
+			f.did = append(f.did, fmt.Sprint("member ", chat, " ", who, " ", in))
+			return f.err
+		},
+		Leave:   func(chat string) error { f.did = append(f.did, "leave "+chat); return f.err },
+		Forward: func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +137,7 @@ func (f *fake) run(cmd tea.Cmd) {
 		for _, c := range m {
 			f.run(c)
 		}
-	case sentMsg, markedMsg, doneMsg, playMsg, pickedMsg:
+	case sentMsg, markedMsg, doneMsg, playMsg, pickedMsg, aboutMsg:
 		f.do(m)
 	case tea.RawMsg:
 		f.raw = append(f.raw, fmt.Sprint(m.Msg))
@@ -583,9 +600,11 @@ func TestEdit(t *testing.T) {
 	own(grup, "M2", "sudah lama", now-16*60, store.StatusSent)
 	own(budi, "M3", "gagal ini", now, store.StatusFailed)
 	for _, text := range []string{"sudah lama", "pesan ke-249", "gagal ini"} {
-		if f.click("Budi", tea.MouseLeft); text == "sudah lama" {
-			f.click("Keluarga", tea.MouseLeft)
+		chat := budi
+		if text == "sudah lama" {
+			chat = grup
 		}
+		f.open(chat)
 		f.menu(text)
 		f.want(text, false, "Edit")
 		f.keys("esc")

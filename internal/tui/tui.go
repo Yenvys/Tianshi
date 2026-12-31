@@ -62,6 +62,11 @@ type Backend struct {
 	SendFile func(chat, replyTo string, o Outgoing) error
 	PickFile func() (path string, err error) // kosong kalau batal
 
+	About     func(chat string) (store.About, error)
+	Rename    func(chat, name string) error
+	SetMember func(chat, who string, in bool) error // who: Addr dari anggota, atau JID orang yang mau ditambahkan
+	Leave     func(chat string) error
+
 	Fetch    func(ctx context.Context, chat, id string) (path string, err error) // mengunduh file di satu pesan
 	SaveFile func(chat, id string) (path string, err error)                      // menyimpannya ke folder Downloads
 	Notify   func(title, body string)
@@ -92,6 +97,7 @@ const (
 	onInput
 	onQuery
 	onHits
+	onAbout
 )
 
 type row struct {
@@ -153,6 +159,7 @@ type model struct {
 	drafts  map[string]string
 	reply   store.Message // ID kosong berarti tidak membalas
 	attach  *attachment   // file yang mau dikirim
+	about   *about        // halaman detail yang menutupi isi chat
 	picking bool          // jendela pilih file sedang terbuka
 	editing store.Message // ID kosong berarti tidak mengedit. Selama mengedit, drafnya disimpan di drafts
 	forward store.Message // pesan yang sedang dipilihkan tujuannya
@@ -218,6 +225,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.popup = nil
 		m.write(nil)
 		m.layout(m.anchor(m.top))
+		m.layoutAbout()
 		m.reveal()
 	case tea.FocusMsg:
 		m.blurred = false
@@ -239,9 +247,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.fail(msg.err)
 			m.giveBack(msg.chat, msg.text)
-		} else if msg.note != "" {
+			break
+		}
+		if msg.note != "" {
 			m.notice = oneLine(book.Clean(msg.note))
 		}
+		if m.about != nil { // yang barusan diubah mungkin grupnya
+			cmd = m.loadAbout()
+		}
+	case aboutMsg:
+		m.showAbout(msg)
 	case tea.ImageSupportMsg:
 		m.cellW, m.cellH, m.protocol = msg.CellWidth, msg.CellHeight, msg.Protocol
 		if m.vscode { // di sini foto pernah kosong padahal blok warna muncul, dan fitur gambarnya memang mati secara bawaan
@@ -477,6 +492,7 @@ func (m *model) enter() {
 }
 
 func (m *model) open(chat string) {
+	m.about = nil
 	m.stopSearch()
 	m.focus = onChat
 	m.input.Blur()
@@ -596,6 +612,7 @@ func (m *model) startWriting() {
 		m.notice = readOnly
 		return
 	}
+	m.about = nil
 	m.stopSearch()
 	m.forward = store.Message{}
 	m.focus = onInput
@@ -751,6 +768,7 @@ func (m *model) stopEdit() {
 // --- pencarian
 
 func (m *model) startSearch() {
+	m.about = nil
 	m.searching, m.hits, m.noHits, m.focus = true, nil, "", onQuery
 	m.forward = store.Message{}
 	m.input.Blur()
@@ -786,20 +804,25 @@ func (m *model) search() {
 	m.focus = onHits
 }
 
-// jump membuka chat tepat di pesan hasil pencarian.
-func (m *model) jump(to store.Message) {
-	folder := ""
-	for _, c := range m.book.Chats {
-		if c.JID == to.Chat && c.Archived {
+// visit membuka chat dan menyorotnya di daftar, walau tempatnya di arsip. Chat baru belum ada di daftar.
+func (m *model) visit(chat string) {
+	if at := slices.IndexFunc(m.book.Chats, func(c store.Chat) bool { return c.JID == chat }); at >= 0 {
+		folder := ""
+		if m.book.Chats[at].Archived {
 			folder = rowArsip
 		}
+		if folder != m.folder {
+			m.setFolder(folder)
+		}
+		m.cur = chat
+		m.reveal()
 	}
-	if folder != m.folder {
-		m.setFolder(folder)
-	}
-	m.cur = to.Chat
-	m.reveal()
-	m.open(to.Chat)
+	m.open(chat)
+}
+
+// jump membuka chat tepat di pesan hasil pencarian.
+func (m *model) jump(to store.Message) {
+	m.visit(to.Chat)
 	newer, err := m.DB.Newer(to.Chat, to.TS)
 	if err != nil {
 		m.fail(err)
@@ -864,10 +887,17 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case onQuery:
 		switch s {
 		case "enter":
+			if m.about != nil {
+				return m.about.submit(strings.TrimSpace(m.query.Value()))
+			}
 			m.search()
 			return nil
 		case "esc":
-			m.stopSearch()
+			if m.about != nil {
+				m.closePrompt()
+			} else {
+				m.stopSearch()
+			}
 			return nil
 		}
 		return m.write(k)
@@ -910,6 +940,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			m.bottom()
 		case "f":
 			return m.pickFile()
+		case "d":
+			return m.openAbout()
 		case "m", "enter":
 			if _, ok := m.selected(); !ok {
 				m.pick(0)
@@ -922,6 +954,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 				m.pick(step)
 			}
 		}
+	case onAbout:
+		return m.aboutKey(s)
 	case onHits:
 		switch s {
 		case "enter":
@@ -1212,6 +1246,9 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 		}
 	}
 	y := e.Y - 1 // baris pertama judul
+	if y == -1 && e.Button == tea.MouseLeft && !m.overList(e.X) && !m.searching && m.focus != onQuery {
+		return m.openAbout()
+	}
 	if y < 0 || y >= m.h-2 {
 		return nil
 	}
@@ -1232,6 +1269,9 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 	}
 	if m.chat == "" {
 		return nil
+	}
+	if m.about != nil {
+		return m.clickAbout(y, e.Button)
 	}
 	if y >= m.bodyH() {
 		if y == m.bodyH() && e.Button == tea.MouseLeft && m.overButton(e.X) {
@@ -1290,6 +1330,8 @@ func (m *model) wheel(e tea.MouseWheelMsg) {
 		m.listTop = max(0, min(m.listTop+n, len(m.rows)-(m.h-2)))
 	case m.searching:
 		m.hitTop = max(0, min(m.hitTop+n, len(m.hits)-(m.h-2)))
+	case m.about != nil:
+		m.scrollAbout(n)
 	default:
 		m.scroll(n)
 	}

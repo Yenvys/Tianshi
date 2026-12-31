@@ -2,7 +2,7 @@
 
 Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
 
-Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, notifikasi, status, dan kirim file sudah selesai.
+Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. M5 sedang jalan, menu klik kanan, media di chat, notifikasi, status, kirim file, dan detail grup sudah selesai.
 
 ## 1. Tujuan
 
@@ -216,7 +216,7 @@ Urutan disesuaikan kebutuhan:
 - [x] Notifikasi Windows saat jendela whatsli tidak dilihat.
 - [x] Halaman status di TUI: lihat status orang, dan pasang status teks.
 - [x] Kirim file, termasuk foto/video untuk status: seret ke terminal, klik `[+ File]`, `f`, atau `Ctrl+O`. Satu file sekali kirim.
-- Detail grup.
+- [x] Detail grup dan chat pribadi: klik nama di atas chat, atau `d`. Dari situ bisa ganti nama grup, tambah dan keluarkan anggota, dan keluar grup.
 - Desain sendiri, menggantikan warna bawaan terminal.
 
 ## 9. Risiko
@@ -251,6 +251,8 @@ Urutan disesuaikan kebutuhan:
 | Notifikasi | Nama dan isi pesan, termasuk dari chat arsip, kecuali yang dibisukan di HP. Cuma saat jendela whatsli tidak dilihat |
 | Cara mengirim foto dan video | Dipilih tiap kali: biasa (foto 1600 px, video 1280 px), kualitas asli, sekali lihat, atau dokumen. Lokasi dan data EXIF dibuang, kecuali dikirim sebagai dokumen |
 | Jendela pilih file | Jalan di proses terpisah (`wa pilih-file`), karena Windows memuat sekitar 68 MB komponen Explorer yang tidak dilepas lagi |
+| Mengubah grup | Selalu ditanya dulu dengan Batal yang tersorot. Pilihan yang tidak boleh kita pakai di grup itu tidak ditampilkan |
+| Detail grup | Diambil dari server tiap kali dibuka, tidak disimpan |
 | Foto, video, suara | Baru di-download saat diklik. Butuh `ffmpeg`, `ffplay`, dan `ffprobe` di PATH (satu paket) |
 
 **Batas media lama:** WhatsApp menghapus file dari servernya setelah beberapa minggu. whatsli lalu meminta HP mengunggah ulang, tapi sering gagal karena HP sudah tidak punya filenya atau memakai kunci baru.

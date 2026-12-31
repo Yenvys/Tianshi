@@ -71,6 +71,10 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 				out, err := exec.CommandContext(ctx, exe, pickCmd.Name()).Output()
 				return string(out), err
 			},
+			About:     func(chat string) (store.About, error) { return c.About(ctx, chat) },
+			Rename:    func(chat, name string) error { return c.RenameGroup(ctx, chat, name) },
+			SetMember: func(chat, who string, in bool) error { return c.SetMember(ctx, chat, who, in) },
+			Leave:     func(chat string) error { return c.LeaveGroup(ctx, chat) },
 			Fetch: func(ctx context.Context, chat, id string) (string, error) {
 				path, _, err := c.Download(ctx, chat, id)
 				return path, err

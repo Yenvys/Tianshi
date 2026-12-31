@@ -67,6 +67,20 @@ type Reaction struct {
 	TS                int64 // milidetik
 }
 
+// About adalah detail satu chat dari server. Tidak disimpan di database, karena bisa berubah kapan saja.
+type About struct {
+	Text                     string // deskripsi grup, atau info di profil orangnya
+	Created                  time.Time
+	Count                    int      // jumlah anggota
+	Members                  []Member // kosong untuk chat pribadi
+	Admin, CanRename, CanAdd bool     // yang boleh kita lakukan
+}
+
+type Member struct {
+	JID, Addr    string // Addr adalah alamat yang dipakai server di grup itu
+	Admin, Owner bool
+}
+
 // OpenSQLite dipakai juga untuk session.db. Setelan ada di DSN supaya kena ke semua koneksi di pool.
 func OpenSQLite(path string, cacheKB int) (*sql.DB, error) {
 	db, err := sql.Open("sqlite3", fmt.Sprintf(

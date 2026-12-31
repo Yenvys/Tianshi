@@ -73,14 +73,22 @@ func storyText(text string) *waE2E.Message {
 		BackgroundArgb: proto.Uint32(0xff1f5c4d), Font: waE2E.ExtendedTextMessage_SYSTEM.Enum()}}
 }
 
-// recipient memeriksa tujuan dan menunggu koneksi. secs adalah timer pesan sementara di chat itu.
-func (c *Client) recipient(ctx context.Context, chat string) (to types.JID, secs int64, err error) {
-	to, err = address(chat)
+// reach memeriksa alamat chat dan menunggu koneksi.
+func (c *Client) reach(chat string) (types.JID, error) {
+	to, err := address(chat)
 	if err != nil || !wanted(to) {
-		return to, 0, fmt.Errorf("tujuan tidak valid: %q", chat)
+		return to, fmt.Errorf("tujuan tidak valid: %q", chat)
 	}
 	if !c.wm.WaitForConnection(30 * time.Second) {
-		return to, 0, errOffline
+		return to, errOffline
+	}
+	return to, nil
+}
+
+// recipient memeriksa tujuan dan menunggu koneksi. secs adalah timer pesan sementara di chat itu.
+func (c *Client) recipient(ctx context.Context, chat string) (to types.JID, secs int64, err error) {
+	if to, err = c.reach(chat); err != nil {
+		return to, 0, err
 	}
 	secs, known, err := c.DB.EphemeralSecs(chat)
 	if err != nil {

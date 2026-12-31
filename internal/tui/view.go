@@ -49,7 +49,7 @@ func (m *model) paneW() int { return m.w - m.paneX() }
 
 // paneShown: isi chat sedang kelihatan di layar.
 func (m *model) paneShown() bool {
-	return m.chat != "" && !m.searching && (m.wide() || m.focus != onList) && m.bodyH() > 0
+	return m.chat != "" && !m.searching && m.about == nil && (m.wide() || m.focus != onList) && m.bodyH() > 0
 }
 
 // bodyH adalah tinggi isi chat: layar dikurangi judul, garis, kotak tulis, dan baris status.
@@ -214,15 +214,11 @@ func tick(x store.Message) string {
 }
 
 func (m *model) info(x store.Message) []string {
-	who := m.book.Sender(x)
-	if number, ok := strings.CutSuffix(x.Sender, "@s.whatsapp.net"); ok {
-		who += " (+" + number + ")"
-	}
 	stamp := func(ts int64) string {
 		t := time.Unix(ts, 0)
 		return date(t) + " " + t.Format("15:04:05")
 	}
-	out := []string{"Dari    " + who, "Waktu   " + stamp(x.TS)}
+	out := []string{"Dari    " + m.person(x.Sender), "Waktu   " + stamp(x.TS)}
 	if x.FromMe {
 		status := map[int]string{
 			store.StatusFailed: "gagal terkirim", store.StatusPending: "sedang dikirim", store.StatusSent: "terkirim",
@@ -298,7 +294,7 @@ func (m *model) cursor() *tea.Cursor {
 		}
 	case m.focus == onQuery:
 		if c = m.query.Cursor(); c != nil {
-			c.X += m.paneX() + 6
+			c.X += m.paneX() + ansi.StringWidth(m.queryLabel()) + 1
 		}
 	}
 	if c == nil || c.X >= m.w || c.Y < 0 {
@@ -362,6 +358,9 @@ func (m *model) viewPane() []string {
 		return out
 	case m.chat == "":
 		put(1, faint.Render("  Pilih chat di sebelah kiri"))
+		return out
+	case m.about != nil && len(out) > 0:
+		m.viewAbout(out)
 		return out
 	}
 
@@ -436,11 +435,15 @@ func (m *model) viewStatus() string {
 	}
 	help := faint.Render(map[focus]string{
 		onList:  "j/k gerak  Enter buka  / cari  q keluar",
-		onChat:  "i tulis  f file  j/k pilih  m menu  PgUp/PgDn gulir  / cari  Esc daftar  q keluar",
+		onChat:  "i tulis  f file  j/k pilih  m menu  d detail  PgUp/PgDn gulir  / cari  Esc daftar  q keluar",
 		onInput: "Enter kirim  Shift+Enter baris baru  Ctrl+O file  Esc selesai",
 		onQuery: "Enter cari  Esc batal",
 		onHits:  "j/k pilih  Enter buka  / cari lagi  Esc tutup",
+		onAbout: "j/k pilih  Enter buka  m menu  Esc tutup",
 	}[m.focus])
+	if m.focus == onQuery && m.about != nil {
+		help = faint.Render("Enter lanjut  Esc batal")
+	}
 	if m.forward.ID != "" {
 		help = bold.Render("Pilih tujuan  Enter teruskan  Esc batal")
 	}
