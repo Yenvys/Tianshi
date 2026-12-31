@@ -12,22 +12,23 @@ import (
 	"github.com/spf13/cobra"
 
 	"whatsli/internal/app"
+	"whatsli/internal/book"
 	"whatsli/internal/store"
 	"whatsli/internal/wa"
 )
 
 // offline membuka database tanpa menyambung, jadi aman dijalankan bareng `wa sync --follow`.
-func offline(cmd *cobra.Command, fn func(dir string, c *wa.Client, b book) error) error {
+func offline(cmd *cobra.Command, fn func(dir string, c *wa.Client, b book.Book) error) error {
 	dir, err := app.Dir()
 	if err != nil {
 		return err
 	}
-	c, err := wa.Open(cmd.Context(), dir, debug)
+	c, err := wa.Open(cmd.Context(), dir, os.Stderr, debug)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	b, err := openBook(cmd.Context(), c)
+	b, err := book.Open(c.DB, func() (map[string]string, error) { return c.Names(cmd.Context()) })
 	if err != nil {
 		return err
 	}
@@ -39,10 +40,10 @@ var chatsCmd = &cobra.Command{
 	Short: "Daftar chat",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return offline(cmd, func(_ string, _ *wa.Client, b book) error {
-			for _, c := range b.chats {
+		return offline(cmd, func(_ string, _ *wa.Client, b book.Book) error {
+			for _, c := range b.Chats {
 				if asJSON(cmd) {
-					printJSON(map[string]any{"jid": c.JID, "name": b.name(c.JID), "time": rfc(c.LastTS), "unread": c.Unread, "pinned": c.Pinned, "archived": c.Archived})
+					printJSON(map[string]any{"jid": c.JID, "name": b.Name(c.JID), "time": rfc(c.LastTS), "unread": c.Unread, "pinned": c.Pinned, "archived": c.Archived})
 					continue
 				}
 				unread, note := "", ""
@@ -55,7 +56,7 @@ var chatsCmd = &cobra.Command{
 				if c.Archived {
 					note = "  [arsip]"
 				}
-				fmt.Printf("%-10s %6s  %s%s\n", short(c.LastTS), unread, b.name(c.JID), note)
+				fmt.Printf("%-10s %6s  %s%s\n", short(c.LastTS), unread, b.Name(c.JID), note)
 			}
 			return nil
 		})
@@ -67,8 +68,8 @@ var readCmd = &cobra.Command{
 	Short: "Tampilkan pesan terakhir di satu chat",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return offline(cmd, func(_ string, c *wa.Client, b book) error {
-			jid, err := b.resolve(strings.Join(args, " "), false)
+		return offline(cmd, func(_ string, c *wa.Client, b book.Book) error {
+			jid, err := b.Resolve(strings.Join(args, " "), false)
 			if err != nil {
 				return err
 			}
@@ -78,7 +79,7 @@ var readCmd = &cobra.Command{
 				return err
 			}
 			if len(msgs) == 0 {
-				return fmt.Errorf("belum ada pesan dengan %s", b.name(jid))
+				return fmt.Errorf("belum ada pesan dengan %s", b.Name(jid))
 			}
 			day := ""
 			for _, m := range msgs {
@@ -91,7 +92,7 @@ var readCmd = &cobra.Command{
 					day = d
 					fmt.Printf("--- %s ---\n", day)
 				}
-				fmt.Printf("%s %s\n", t.Format("15:04"), b.line(m))
+				fmt.Printf("%s %s\n", t.Format("15:04"), b.Line(m))
 			}
 			return nil
 		})
@@ -103,11 +104,11 @@ var searchCmd = &cobra.Command{
 	Short: "Cari pesan di riwayat lokal",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return offline(cmd, func(_ string, c *wa.Client, b book) error {
+		return offline(cmd, func(_ string, c *wa.Client, b book.Book) error {
 			jid, _ := cmd.Flags().GetString("chat")
 			if jid != "" {
 				var err error
-				if jid, err = b.resolve(jid, false); err != nil {
+				if jid, err = b.Resolve(jid, false); err != nil {
 					return err
 				}
 			}
@@ -121,7 +122,7 @@ var searchCmd = &cobra.Command{
 					printMessage(b, m)
 					continue
 				}
-				fmt.Printf("%s | %s | %s\n", time.Unix(m.TS, 0).Format("2006-01-02 15:04"), b.name(m.Chat), strings.Join(strings.Fields(b.line(m)), " "))
+				fmt.Printf("%s | %s | %s\n", time.Unix(m.TS, 0).Format("2006-01-02 15:04"), b.Name(m.Chat), strings.Join(strings.Fields(b.Line(m)), " "))
 			}
 			if len(msgs) == 0 {
 				return errors.New("tidak ketemu")
@@ -136,7 +137,7 @@ var statusCmd = &cobra.Command{
 	Short: "Login, pemegang koneksi, ukuran database, dan RAM",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return offline(cmd, func(dir string, c *wa.Client, b book) error {
+		return offline(cmd, func(dir string, c *wa.Client, b book.Book) error {
 			messages, err := c.DB.CountMessages()
 			if err != nil {
 				return err
@@ -153,7 +154,7 @@ var statusCmd = &cobra.Command{
 				}
 			}
 			if asJSON(cmd) {
-				printJSON(map[string]any{"number": c.Number(), "holder": who, "ram_bytes": ram, "db_bytes": size, "chats": len(b.chats), "messages": messages})
+				printJSON(map[string]any{"number": c.Number(), "holder": who, "ram_bytes": ram, "db_bytes": size, "chats": len(b.Chats), "messages": messages})
 				return nil
 			}
 			login, conn := "+"+c.Number(), "tidak ada"
@@ -164,7 +165,7 @@ var statusCmd = &cobra.Command{
 				conn = fmt.Sprintf("%s, RAM %.1f MB", who, float64(ram)/(1<<20))
 			}
 			fmt.Printf("Login     %s\nKoneksi   %s\nRiwayat   %d chat, %d pesan\nDatabase  %.1f MB di %s\n",
-				login, conn, len(b.chats), messages, float64(size)/(1<<20), dir)
+				login, conn, len(b.Chats), messages, float64(size)/(1<<20), dir)
 			return nil
 		})
 	},
@@ -187,9 +188,9 @@ func printJSON(v any) {
 	e.Encode(v)
 }
 
-func printMessage(b book, m store.Message) {
+func printMessage(b book.Book, m store.Message) {
 	printJSON(map[string]any{
-		"chat": m.Chat, "chat_name": b.name(m.Chat), "id": m.ID, "sender": m.Sender, "sender_name": b.name(m.Sender), "from_me": m.FromMe,
+		"chat": m.Chat, "chat_name": b.Name(m.Chat), "id": m.ID, "sender": m.Sender, "sender_name": b.Name(m.Sender), "from_me": m.FromMe,
 		"time": rfc(m.TS), "kind": m.Kind, "text": m.Text, "quoted_id": m.QuotedID, "edited": m.EditedTS > 0, "revoked": m.Revoked, "status": m.Status,
 	})
 }

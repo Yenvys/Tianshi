@@ -14,7 +14,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const version = 1
+const version = 2
 
 type DB struct{ *sql.DB }
 
@@ -38,8 +38,9 @@ type Message struct {
 	Status           int
 	EditedTS         int64
 	Revoked          bool
-	ExpiresTS        int64 // 0 = tidak kedaluwarsa
-	Media            []byte
+	ExpiresTS        int64  // 0 = tidak kedaluwarsa
+	Media            []byte // cuma diisi oleh Get
+	Addr             string // alamat asli di server, kosong kalau sama dengan Chat dan Sender
 }
 
 // OpenSQLite dipakai juga untuk session.db. Setelan ada di DSN supaya kena ke semua koneksi di pool.
@@ -78,6 +79,10 @@ func (db *DB) migrate() error {
 		case 0:
 			_, err := tx.Exec(schema + fmt.Sprintf(`; PRAGMA user_version = %d`, version))
 			return err
+		case 1:
+			_, err := tx.Exec(`ALTER TABLE messages ADD COLUMN addr TEXT NOT NULL DEFAULT '';
+				CREATE INDEX messages_id ON messages (chat_jid, id); PRAGMA user_version = 2`)
+			return err
 		}
 		return fmt.Errorf("versi database %d tidak dikenal (whatsli ini memakai versi %d)", v, version)
 	})
@@ -97,9 +102,9 @@ func (db *DB) tx(fn func(*sql.Tx) error) error {
 
 // insert melewati pesan yang sudah ada dan melaporkan apakah pesannya baru.
 func insert(tx *sql.Tx, m Message) (bool, error) {
-	res, err := tx.Exec(`INSERT INTO messages (chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, expires_ts, media)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (chat_jid, sender_jid, id) DO NOTHING`,
-		m.Chat, m.Sender, m.ID, m.FromMe, m.TS, m.Kind, m.Text, m.QuotedID, m.Status, m.ExpiresTS, m.Media)
+	res, err := tx.Exec(`INSERT INTO messages (chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, expires_ts, media, addr)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (chat_jid, sender_jid, id) DO NOTHING`,
+		m.Chat, m.Sender, m.ID, m.FromMe, m.TS, m.Kind, m.Text, m.QuotedID, m.Status, m.ExpiresTS, m.Media, m.Addr)
 	if err != nil {
 		return false, err
 	}

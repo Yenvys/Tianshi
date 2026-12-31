@@ -2,7 +2,7 @@
 
 Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
 
-Status: M0, M1, dan M2 selesai, diuji dengan akun asli. Berikutnya M3.
+Status: M0 sampai M3 selesai, diuji dengan akun asli. Kode M4 selesai, tinggal dipakai seharian. Berikutnya M5.
 
 ## 1. Tujuan
 
@@ -15,7 +15,7 @@ Status: M0, M1, dan M2 selesai, diuji dengan akun asli. Berikutnya M3.
 
 ### Target resource
 
-Berdasarkan benchmark kecil tanpa login (DB kosong, history sync buatan): idle 5,5-7,2 MB, idle + TUI 7,9-8,7 MB, puncak history sync 30-31 MB dengan kode streaming asli (20 ribu pesan, termasuk tulis ke SQLite). Dipastikan lagi dengan akun asli di M3.
+Berdasarkan benchmark kecil tanpa login (DB kosong, history sync buatan): idle 5,5-7,2 MB, idle + TUI 7,9-8,7 MB, puncak history sync 30-31 MB dengan kode streaming asli (20 ribu pesan, termasuk tulis ke SQLite). Hasil dengan akun asli ada di `docs/bench.md`.
 
 | Kondisi | RAM (private working set) | CPU |
 |---|---|---|
@@ -73,6 +73,7 @@ internal/app/      siklus hidup, lock, pilih IPC atau koneksi langsung
 internal/wa/       adapter whatsmeow
 internal/store/    SQLite: migrasi, query, FTS
 internal/ipc/      server dan client socket
+internal/book/     nama kontak dan teks pesan yang aman ditampilkan
 internal/cli/      perintah Cobra
 internal/tui/      Bubble Tea
 ```
@@ -127,7 +128,12 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
  tersambung   i tulis   / cari   q keluar
 ```
 
-- `j`/`k` gerak, `Enter` buka, `i` tulis, `Esc` kembali, `/` cari, `q` keluar.
+- `j`/`k` gerak, `Enter` buka, `i` tulis, `Esc` kembali, `/` cari, `m` menu pesan, `G` ke pesan terbaru, `q` keluar.
+- Saat menulis: `Enter` kirim, `Shift+Enter` baris baru. Banyak terminal Windows membuang Shift-nya, jadi tombolnya juga ditanyakan langsung ke Windows. `Alt+Enter` ikut diterima karena VS Code sering diatur mengirim Shift+Enter dalam bentuk itu.
+- Jumlah pesan baru ada di sebelah nama chat, di Arsip, dan di judul tab.
+- Mouse: klik buka chat, scroll, klik kanan buka menu pesan, tarik untuk memblok teks lalu `Ctrl+Shift+C`.
+- Pesan dikirim satu per satu supaya urutannya tidak tertukar. Yang gagal kembali ke kotak tulis.
+- Chat ditandai dibaca hanya kalau pesan terbarunya kelihatan dan jendelanya sedang aktif.
 - Lebar di bawah 80 kolom: satu panel saja.
 
 ## 7. Aturan hemat resource
@@ -141,6 +147,7 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
   4. Tiap potongan disuapkan ke `DownloadHistorySync` sebagai payload inline. Dengan begitu whatsmeow tetap menyimpan data internalnya sendiri, dan kita tidak menyalin langkah itu.
   5. Hapus file sementara dan catatan antrean, lalu `debug.FreeOSMemory()` sekali.
 - SQLite: maksimal 2 koneksi per database. `cache_size` 2 MB per koneksi untuk `messages.db`, 512 KB untuk `session.db`. Dipasang lewat DSN (`_cache_size=`), karena `PRAGMA` biasa hanya kena ke satu koneksi di pool.
+- TUI memanggil `debug.FreeOSMemory()` 5 detik setelah kegiatan terakhir (21 MB jadi 17 MB).
 - `GOGC` dan `GOMEMLIMIT` dibiarkan default. Di benchmark, `GOGC=50` + `GOMEMLIMIT=30MiB` tidak menurunkan RAM idle, dan membuat CPU history sync bawaan naik sekitar 4x.
 - Media cuma di-download saat diminta, langsung ke disk.
 
@@ -182,17 +189,18 @@ go build -tags sqlite_fts5 -ldflags "-s -w" -o bin/wa.exe ./cmd/wa
 **Selesai kalau:** `wa send` berhasil di kedua jalur, dan pesan yang masuk saat `wa send` berjalan tetap tersimpan.
 
 ### M3: Ukur resource
-- [ ] Catat RAM idle, puncak history sync, dan CPU selama 10 menit idle
-- [ ] Ukur dengan akun asli, termasuk `wa search`. Ubah `GOGC`/`GOMEMLIMIT` hanya kalau target meleset
-- [ ] Simpan hasilnya di `docs/bench.md`
+- [x] Catat RAM idle, puncak history sync, dan CPU selama 10 menit idle
+- [x] Ukur dengan akun asli, termasuk `wa search`. Ubah `GOGC`/`GOMEMLIMIT` hanya kalau target meleset
+- [x] Simpan hasilnya di `docs/bench.md`
 
 **Selesai kalau:** target di bagian 1 tercapai, atau direvisi dengan alasan yang jelas. Kalau meleset jauh, cari penyebabnya sebelum mulai TUI.
 
 ### M4: TUI dasar
-- [ ] Daftar chat, isi chat, kirim, scroll ke riwayat lama
-- [ ] Folder arsip terpisah seperti di HP. Chat arsip tetap di arsip walau ada pesan baru, tapi jumlah yang belum dibaca kelihatan dari luar
-- [ ] Unread, status terkirim/dibaca, status koneksi
-- [ ] Pencarian
+- [x] Daftar chat, isi chat, kirim, scroll ke riwayat lama
+- [x] Folder arsip terpisah seperti di HP. Chat arsip tetap di arsip walau ada pesan baru, tapi jumlah yang belum dibaca kelihatan dari luar
+- [x] Unread, status terkirim/dibaca, status koneksi
+- [x] Pencarian
+- [x] Mouse: klik, scroll, blok teks, menu klik kanan (Balas, Salin, Info pesan)
 
 **Selesai kalau:** bisa dipakai chat teks seharian dan target RAM/CPU masih tercapai.
 
@@ -200,7 +208,8 @@ go build -tags sqlite_fts5 -ldflags "-s -w" -o bin/wa.exe ./cmd/wa
 Urutan disesuaikan kebutuhan:
 - Media di chat: dibuka langsung di terminal. Foto digambar dengan blok warna (jalan di semua terminal), atau Sixel kalau terminalnya mendukung.
 - Halaman status di TUI: lihat, lalu bikin status teks, lalu foto/video.
-- Reply, reaction, edit/hapus, kirim media, detail grup, notifikasi Windows.
+- Sisa menu klik kanan: React, Teruskan, Sematkan, Bintang, Hapus. Lalu edit pesan, kirim media, detail grup, notifikasi Windows.
+- Desain sendiri, menggantikan warna bawaan terminal.
 
 ## 9. Risiko
 
@@ -222,7 +231,10 @@ Urutan disesuaikan kebutuhan:
 | Nomor untuk tes | Nomor cadangan sampai M4 stabil |
 | Riwayat saat login pertama | Terbaru saja, bukan full sync |
 | Chat yang disimpan | Pribadi dan grup. Channel dibuang |
-| Centang biru saat chat dibuka | Ya, bisa dimatikan di config. Berlaku juga untuk "sudah dilihat" di status |
+| Centang biru saat chat dibuka | Ya, bisa dimatikan di `config.json` dengan `{"centang_biru": false}`. Berlaku juga untuk "sudah dilihat" di status |
+| Tombol kirim | `Enter` kirim, `Shift+Enter` baris baru |
+| Mouse di TUI | Dipakai, termasuk menu klik kanan seperti WhatsApp |
+| Warna | Ikut tema terminal dulu, desain sendiri menyusul |
 | Tampil "online" saat TUI terbuka | Tidak. Setelah konek kirim `unavailable` sekali supaya nama tetap muncul di orang lain |
 | Login nomor lain saat riwayat lama masih ada | Ditolak sampai `wa logout` |
 | Dipakai sendiri atau dirilis | Sendiri dulu |

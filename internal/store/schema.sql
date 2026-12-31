@@ -27,9 +27,11 @@ CREATE TABLE messages (
   revoked    INTEGER NOT NULL DEFAULT 0,
   expires_ts INTEGER NOT NULL DEFAULT 0,    -- 0 = tidak kedaluwarsa
   media      BLOB,                          -- protobuf pesannya, bukan isi filenya
+  addr       TEXT NOT NULL DEFAULT '',      -- "chat pengirim" seperti di server, kalau beda dari dua kolom di atas
   UNIQUE (chat_jid, sender_jid, id)
 );
 CREATE INDEX messages_page ON messages (chat_jid, ts DESC, rowid DESC);
+CREATE INDEX messages_id ON messages (chat_jid, id);
 CREATE INDEX messages_expiry ON messages (expires_ts) WHERE expires_ts > 0;
 
 CREATE VIRTUAL TABLE messages_fts USING fts5(

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,8 @@ import (
 var ErrNotLoggedIn = errors.New("belum login, jalankan `wa login` dulu")
 
 type Client struct {
-	DB *store.DB
+	DB      *store.DB
+	Changed func() // dipanggil setiap ada data baru atau koneksi berubah, isi sebelum Sync
 
 	dir     string
 	log     waLog.Logger
@@ -41,12 +43,9 @@ type Client struct {
 }
 
 // Open membuka session.db dan messages.db di dir tanpa terhubung ke WhatsApp.
-func Open(ctx context.Context, dir string, debug bool) (*Client, error) {
-	level := "ERROR"
-	if debug {
-		level = "DEBUG"
-	}
-	c := &Client{dir: dir, log: waLog.Stdout("wa", level, false), kick: make(chan struct{}, 1), fatal: make(chan error, 1)}
+// Log ditulis ke out: error saja, atau semuanya kalau debug.
+func Open(ctx context.Context, dir string, out io.Writer, debug bool) (*Client, error) {
+	c := &Client{dir: dir, log: &logger{out: out, debug: debug, name: "wa"}, Changed: func() {}, kick: make(chan struct{}, 1), fatal: make(chan error, 1)}
 
 	var err error
 	if c.DB, err = store.Open(filepath.Join(dir, "messages.db")); err != nil {
@@ -186,6 +185,7 @@ func (c *Client) Sync(ctx context.Context, follow bool, quiet time.Duration) err
 		return err
 	}
 	c.lastEvent.Store(time.Now().UnixNano())
+	c.wm.InitialAutoReconnect = follow // TUI tetap bisa dibuka saat internet mati
 	if err := c.connect(); err != nil {
 		return fmt.Errorf("gagal menyambung: %w", err)
 	}
@@ -263,8 +263,15 @@ func (c *Client) handle(evt any) bool {
 			err = c.DB.Save(c.base(e.Info, "viewonce"))
 		}
 	case *events.Receipt:
-		if e.IsFromMe && (e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypeReadSelf) {
+		read := e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypeReadSelf || e.Type == types.ReceiptTypePlayed
+		switch {
+		case e.IsFromMe && read:
 			err = c.DB.MarkRead(c.canon(e.Chat))
+		case e.IsFromMe || e.Chat.Server == types.GroupServer: // shortcut: status di grup berhenti di "terkirim", butuh hitungan per anggota
+		case read:
+			err = c.DB.Receipt(c.canon(e.Chat), e.MessageIDs, store.StatusRead)
+		case e.Type == types.ReceiptTypeDelivered:
+			err = c.DB.Receipt(c.canon(e.Chat), e.MessageIDs, store.StatusDelivered)
 		}
 	case *events.Archive:
 		err = c.DB.SetArchived(c.canon(e.JID), e.Action.GetArchived())
@@ -298,6 +305,7 @@ func (c *Client) handle(evt any) bool {
 	if err != nil {
 		c.log.Errorf("Gagal menyimpan %T: %v", evt, err)
 	}
+	c.Changed()
 	return err == nil
 }
 

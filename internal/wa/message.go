@@ -42,10 +42,35 @@ func (c *Client) base(info types.MessageInfo, kind string) store.Message {
 	if info.IsFromMe {
 		sender = c.wm.Store.GetJID() // aman walau perangkat baru saja dicabut
 	}
-	return store.Message{
+	m := store.Message{
 		Chat: c.canon(info.Chat), Sender: c.canon(sender), ID: info.ID,
 		FromMe: info.IsFromMe, TS: info.Timestamp.Unix(), Kind: kind,
 	}
+	if addr := info.Chat.ToNonAD().String() + " " + info.Sender.ToNonAD().String(); addr != m.Chat+" "+m.Sender {
+		m.Addr = addr
+	}
+	return m
+}
+
+// origin mengembalikan alamat chat dan pengirim seperti yang dikenal server.
+func origin(m store.Message) (chat, sender types.JID) {
+	c, s, ok := strings.Cut(m.Addr, " ")
+	if !ok {
+		c, s = m.Chat, m.Sender
+	}
+	chat, _ = types.ParseJID(c)
+	sender, _ = types.ParseJID(s)
+	return chat, sender
+}
+
+// quote membuat kutipan untuk membalas m.
+func quote(m store.Message) *waE2E.ContextInfo {
+	_, sender := origin(m)
+	quoted := &waE2E.Message{}
+	if m.Media == nil || proto.Unmarshal(m.Media, quoted) != nil {
+		quoted = &waE2E.Message{Conversation: proto.String(m.Text)}
+	}
+	return &waE2E.ContextInfo{StanzaID: proto.String(m.ID), Participant: proto.String(sender.String()), QuotedMessage: quoted}
 }
 
 func (c *Client) ingest(e *events.Message) error {

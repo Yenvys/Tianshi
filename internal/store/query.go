@@ -52,7 +52,12 @@ func (db *DB) CountMessages() (n int, err error) {
 
 // Messages mengembalikan n pesan terakhir di satu chat, urut lama ke baru.
 func (db *DB) Messages(chat string, n int) ([]Message, error) {
-	return db.messages(`chat_jid = ?`, n, chat)
+	return db.Page(chat, 0, n)
+}
+
+// Page seperti Messages, tapi melewati skip pesan terbaru.
+func (db *DB) Page(chat string, skip, n int) ([]Message, error) {
+	return db.page(`chat_jid = ?`, skip, n, chat)
 }
 
 // Search mencari pesan yang memuat semua kata (atau awalannya), urut lama ke baru. chat kosong berarti semua chat.
@@ -65,9 +70,13 @@ func (db *DB) Search(words, chat string, n int) ([]Message, error) {
 }
 
 func (db *DB) messages(where string, n int, args ...any) ([]Message, error) {
-	rows, err := db.Query(`SELECT chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, edited_ts, revoked, expires_ts
-		FROM messages WHERE `+where+` AND (expires_ts = 0 OR expires_ts > ?) ORDER BY ts DESC, rowid DESC LIMIT ?`,
-		append(args, time.Now().Unix(), n)...)
+	return db.page(where, 0, n, args...)
+}
+
+func (db *DB) page(where string, skip, n int, args ...any) ([]Message, error) {
+	rows, err := db.Query(`SELECT chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, edited_ts, revoked, expires_ts, addr
+		FROM messages WHERE `+where+` AND (expires_ts = 0 OR expires_ts > ?) ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?`,
+		append(args, time.Now().Unix(), n, skip)...)
 	if err != nil {
 		return nil, err
 	}
@@ -75,13 +84,56 @@ func (db *DB) messages(where string, n int, args ...any) ([]Message, error) {
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Chat, &m.Sender, &m.ID, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Status, &m.EditedTS, &m.Revoked, &m.ExpiresTS); err != nil {
+		if err := rows.Scan(&m.Chat, &m.Sender, &m.ID, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Status, &m.EditedTS, &m.Revoked, &m.ExpiresTS, &m.Addr); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
 	slices.Reverse(out)
 	return out, rows.Err()
+}
+
+// Unread mengembalikan pesan masuk yang belum dibaca di satu chat, urut lama ke baru.
+func (db *DB) Unread(chat string) ([]Message, error) {
+	var n int
+	if err := db.QueryRow(`SELECT unread FROM chats WHERE jid = ?`, chat).Scan(&n); err != nil || n == 0 {
+		if err == sql.ErrNoRows {
+			err = nil
+		}
+		return nil, err
+	}
+	return db.messages(`chat_jid = ? AND from_me = 0`, n, chat)
+}
+
+// Get mengambil satu pesan lengkap dengan medianya.
+func (db *DB) Get(chat, id string) (m Message, ok bool, err error) {
+	ms, err := db.messages(`chat_jid = ? AND id = ?`, 1, chat, id)
+	if err != nil || len(ms) == 0 {
+		return m, false, err
+	}
+	m = ms[0]
+	err = db.QueryRow(`SELECT media FROM messages WHERE chat_jid = ? AND sender_jid = ? AND id = ?`, m.Chat, m.Sender, m.ID).Scan(&m.Media)
+	return m, err == nil, err
+}
+
+// Newer menghitung pesan yang lebih baru dari ts, untuk melompat ke hasil pencarian.
+func (db *DB) Newer(chat string, ts int64) (n int, err error) {
+	err = db.QueryRow(`SELECT count(*) FROM messages WHERE chat_jid = ? AND ts > ? AND (expires_ts = 0 OR expires_ts > ?)`,
+		chat, ts, time.Now().Unix()).Scan(&n)
+	return n, err
+}
+
+// Receipt menaikkan status pesan kita. Tanda terima bisa datang tidak berurutan, jadi statusnya tidak pernah mundur.
+func (db *DB) Receipt(chat string, ids []string, status int) error {
+	return db.tx(func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.Exec(`UPDATE messages SET status = ? WHERE chat_jid = ? AND id = ? AND from_me = 1 AND status BETWEEN 0 AND ?`,
+				status, chat, id, status-1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // SetStatus mencatat hasil pengiriman pesan kita. ts 0 berarti waktunya tidak diubah.

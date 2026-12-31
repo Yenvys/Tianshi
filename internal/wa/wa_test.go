@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,6 +18,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+
+	"whatsli/internal/store"
 )
 
 var (
@@ -32,7 +33,7 @@ var (
 // client membuat Client dengan sesi palsu, tanpa koneksi.
 func client(t *testing.T) *Client {
 	t.Helper()
-	c, err := Open(context.Background(), t.TempDir(), false)
+	c, err := Open(context.Background(), t.TempDir(), t.Output(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestGagalSimpanTidakDiAck(t *testing.T) {
 }
 
 func TestBelumLogin(t *testing.T) {
-	c, err := Open(context.Background(), filepath.Join(t.TempDir()), false)
+	c, err := Open(context.Background(), t.TempDir(), t.Output(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,5 +345,45 @@ func TestNames(t *testing.T) {
 	}
 	if names[budi.String()] != "Budi Santoso" || names[ani.String()] != "~Ani" || names[me.String()] != "Gw" || len(names) != 3 {
 		t.Fatalf("%q", names)
+	}
+}
+
+func TestTandaTerimaMasuk(t *testing.T) {
+	c := client(t)
+	c.wm.Store.LIDs.PutLIDMapping(context.Background(), budiLID, budi)
+	changed := 0
+	c.Changed = func() { changed++ }
+	c.handle(live(budi, me, "A", &waE2E.Message{Conversation: s("halo")}))
+	c.handle(live(grup, me, "G", &waE2E.Message{Conversation: s("halo grup")}))
+	receipt := func(chat types.JID, id string, typ types.ReceiptType) {
+		c.handle(&events.Receipt{MessageSource: types.MessageSource{Chat: chat, Sender: budiLID}, MessageIDs: []string{id}, Type: typ})
+	}
+	receipt(budiLID, "A", types.ReceiptTypeRead)
+	receipt(grup, "G", types.ReceiptTypeRead) // satu anggota membaca bukan berarti semua sudah
+	eq(t, "status", c.rows(t, `SELECT id||status FROM messages ORDER BY id`), "A4", "G0")
+	if changed != 4 {
+		t.Fatalf("Changed dipanggil %d kali, mau 4", changed)
+	}
+}
+
+// Tanda terima dan reply harus memakai alamat asli pesannya, bukan nomor hasil penyamaan.
+func TestAlamatAsli(t *testing.T) {
+	c := client(t)
+	c.wm.Store.LIDs.PutLIDMapping(context.Background(), budiLID, budi)
+	c.handle(live(grup, budiLID, "G", &waE2E.Message{Conversation: s("dari LID")}))
+	c.handle(live(budi, budi, "A", &waE2E.Message{Conversation: s("dari nomor")}))
+	g, _, _ := c.DB.Get(grup.String(), "G")
+	a, _, _ := c.DB.Get(budi.String(), "A")
+	for _, tc := range []struct {
+		m            store.Message
+		chat, sender types.JID
+	}{{g, grup, budiLID}, {a, budi, budi}} {
+		if chat, sender := origin(tc.m); chat != tc.chat || sender != tc.sender {
+			t.Errorf("origin(%s) = %s %s, mau %s %s", tc.m.ID, chat, sender, tc.chat, tc.sender)
+		}
+	}
+	ctx := quote(g)
+	if ctx.GetStanzaID() != "G" || ctx.GetParticipant() != budiLID.String() || ctx.GetQuotedMessage().GetConversation() != "dari LID" {
+		t.Fatalf("quote = %v", ctx)
 	}
 }

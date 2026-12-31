@@ -15,7 +15,8 @@ import (
 )
 
 // Send mengirim teks lewat koneksi yang sedang jalan dan mengembalikan ID pesannya.
-func (c *Client) Send(ctx context.Context, chat, text string) (string, error) {
+// replyTo adalah ID pesan di chat yang sama, atau kosong.
+func (c *Client) Send(ctx context.Context, chat, text, replyTo string) (string, error) {
 	to, err := types.ParseJID(chat)
 	if err != nil || !wanted(to) {
 		return "", fmt.Errorf("tujuan tidak valid: %q", chat)
@@ -46,14 +47,28 @@ func (c *Client) Send(ctx context.Context, chat, text string) (string, error) {
 		Chat: chat, Sender: c.canon(c.wm.Store.GetJID()), ID: c.wm.GenerateMessageID(),
 		FromMe: true, TS: now, Kind: "text", Text: text, Status: store.StatusPending,
 	}
+	info := &waE2E.ContextInfo{}
+	if replyTo != "" {
+		quoted, ok, err := c.DB.Get(chat, replyTo)
+		if err != nil {
+			return "", err
+		}
+		if !ok || quoted.Revoked {
+			return "", errors.New("pesan yang mau dibalas sudah tidak ada")
+		}
+		info, m.QuotedID = quote(quoted), replyTo
+	}
 	if secs > 0 { // chat ini memakai pesan sementara, jadi pesan kita ikut timernya
-		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-			Text: &text, ContextInfo: &waE2E.ContextInfo{Expiration: proto.Uint32(uint32(secs))}}}
-		m.ExpiresTS = now + secs
+		info.Expiration, m.ExpiresTS = proto.Uint32(uint32(secs)), now+secs
+	}
+	if replyTo != "" || secs > 0 {
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: info}}
 	}
 	if err := c.DB.Save(m); err != nil {
 		return "", err
 	}
+	c.Changed()
+	defer func() { c.Changed() }()
 	resp, err := c.wm.SendMessage(ctx, to, msg, whatsmeow.SendRequestExtra{ID: m.ID})
 	if err != nil {
 		return "", errors.Join(fmt.Errorf("gagal mengirim: %w", err), c.DB.SetStatus(chat, m.ID, store.StatusFailed, 0))
@@ -71,7 +86,7 @@ func (c *Client) SendAndSync(ctx context.Context, chat, text string) (string, er
 	c.sending.Add(1)
 	go func() {
 		defer c.sending.Add(-1)
-		id, err := c.Send(ctx, chat, text)
+		id, err := c.Send(ctx, chat, text, "")
 		done <- result{id, err}
 	}()
 	if err := c.Sync(ctx, false, 2*time.Second); err != nil {
@@ -89,6 +104,33 @@ func (c *Client) SendAndSync(ctx context.Context, chat, text string) (string, er
 		return "", errors.New("dibatalkan, pesan mungkin belum terkirim")
 	}
 }
+
+// MarkRead menandai semua pesan di chat sudah dibaca. notify menentukan apakah pengirimnya dapat centang biru.
+func (c *Client) MarkRead(ctx context.Context, chat string, notify bool) error {
+	unread, err := c.DB.Unread(chat)
+	if err != nil {
+		return err
+	}
+	type from struct{ chat, sender types.JID }
+	ids := map[from][]types.MessageID{}
+	for _, m := range unread {
+		ch, sender := origin(m)
+		ids[from{ch, sender}] = append(ids[from{ch, sender}], m.ID)
+	}
+	typ := types.ReceiptTypeRead
+	if !notify {
+		typ = types.ReceiptTypeReadSelf // cuma memberi tahu HP kita sendiri
+	}
+	for f, list := range ids {
+		if err := c.wm.MarkRead(ctx, list, time.Now(), f.chat, f.sender, typ); err != nil {
+			return fmt.Errorf("kirim tanda baca: %w", err)
+		}
+	}
+	return c.DB.MarkRead(chat)
+}
+
+// Online melaporkan apakah koneksinya siap dipakai.
+func (c *Client) Online() bool { return c.wm.IsConnected() && c.wm.IsLoggedIn() }
 
 // Names mengembalikan nama tiap JID. Nama yang dibuat orangnya sendiri (bukan dari kontak kita) diawali "~".
 func (c *Client) Names(ctx context.Context) (map[string]string, error) {

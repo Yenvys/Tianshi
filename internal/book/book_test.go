@@ -1,4 +1,4 @@
-package cli
+package book
 
 import (
 	"strings"
@@ -8,12 +8,12 @@ import (
 )
 
 func TestResolve(t *testing.T) {
-	b := book{
-		names: map[string]string{
+	b := Book{
+		Names: map[string]string{
 			"1@s.whatsapp.net": "Budi", "2@s.whatsapp.net": "Budi Kantor", "3@s.whatsapp.net": "~Mama", "4@s.whatsapp.net": "Ani",
 			"5@s.whatsapp.net": "~budi",
 		},
-		chats: []store.Chat{{JID: "9@g.us", Name: "Keluarga Budi"}, {JID: "3@s.whatsapp.net"}, {JID: "2@s.whatsapp.net"}},
+		Chats: []store.Chat{{JID: "9@g.us", Name: "Keluarga Budi"}, {JID: "3@s.whatsapp.net"}, {JID: "2@s.whatsapp.net"}},
 	}
 	for _, tc := range []struct {
 		q       string
@@ -33,7 +33,7 @@ func TestResolve(t *testing.T) {
 		{"x@newsletter", true, "", "tidak ada"},
 		{"", true, "", "kosong"},
 	} {
-		jid, err := b.resolve(tc.q, tc.send)
+		jid, err := b.Resolve(tc.q, tc.send)
 		if jid != tc.jid || (err == nil) != (tc.er == "") || err != nil && !strings.Contains(err.Error(), tc.er) {
 			t.Errorf("resolve(%q, %v) = %q, %v", tc.q, tc.send, jid, err)
 		}
@@ -42,18 +42,18 @@ func TestResolve(t *testing.T) {
 
 // Isi pesan ditulis orang lain, jadi tidak boleh bisa mengendalikan terminal.
 func TestClean(t *testing.T) {
-	if got := clean("a\x1b[2J\x07b\u202ec\u009bd\r\ne\t👨‍👩‍👧"); got != "a[2Jbcd\ne\t👨‍👩‍👧" {
+	if got := Clean("a\x1b[2J\x07b\u202ec\u009bd\r\ne\t👨‍👩‍👧"); got != "a[2Jbcd\ne\t👨‍👩‍👧" {
 		t.Fatalf("%q", got)
 	}
 }
 
 func TestLine(t *testing.T) {
-	b := book{names: map[string]string{"1@s.whatsapp.net": "Budi"}}
+	b := Book{Names: map[string]string{"1@s.whatsapp.net": "Budi"}}
 	m := store.Message{Sender: "1@s.whatsapp.net", Kind: "text", Text: "satu\n12:00 Gw: palsu"}
-	if got := b.line(m); got != "Budi: satu\n      12:00 Gw: palsu" {
+	if got := b.Line(m); got != "Budi: satu\n      12:00 Gw: palsu" {
 		t.Fatalf("%q", got)
 	}
-	if got := b.name("0@s.whatsapp.net"); got != "WhatsApp" {
+	if got := b.Name("0@s.whatsapp.net"); got != "WhatsApp" {
 		t.Errorf("akun resmi = %q", got)
 	}
 	for want, m := range map[string]store.Message{
@@ -62,8 +62,19 @@ func TestLine(t *testing.T) {
 		"Budi: [pesan ditarik]":     {Sender: "1@s.whatsapp.net", Kind: "text", Revoked: true},
 		"+62811: halo [diedit]":     {Sender: "62811@s.whatsapp.net", Kind: "text", Text: "halo", EditedTS: 1},
 	} {
-		if got := b.line(m); got != want {
+		if got := b.Line(m); got != want {
 			t.Errorf("%q, mau %q", got, want)
+		}
+	}
+}
+
+func TestDigits(t *testing.T) {
+	if got, err := Digits("+62 812-3456"); got != "628123456" || err != nil {
+		t.Fatalf("%q %v", got, err)
+	}
+	for _, bad := range []string{"0812345", "62abc"} {
+		if got, err := Digits(bad); err == nil {
+			t.Fatalf("%q diterima sebagai %q", bad, got)
 		}
 	}
 }

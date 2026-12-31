@@ -227,3 +227,70 @@ func TestRetextSekaliSaja(t *testing.T) {
 		t.Fatalf("dipanggil %d kali, hasil cari %d", calls, count(t, db, match, "menu"))
 	}
 }
+
+func TestMigrasiDariVersi1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages.db")
+	db := open(t, path)
+	must(t, db.Save(msg("A", "lama")))
+	_, err := db.Exec(`DROP INDEX messages_id; ALTER TABLE messages DROP COLUMN addr; PRAGMA user_version = 1`)
+	must(t, err)
+	must(t, db.Close())
+
+	db = open(t, path)
+	m := msg("B", "baru")
+	m.Addr = "x@lid"
+	must(t, db.Save(m))
+	ms, err := db.Messages(budi, 10)
+	must(t, err)
+	if len(ms) != 2 || ms[0].Text != "lama" || ms[1].Addr != "x@lid" {
+		t.Fatalf("%+v", ms)
+	}
+	if n := count(t, db, `PRAGMA user_version`); n != version {
+		t.Fatalf("versi = %d", n)
+	}
+}
+
+func TestTandaTerima(t *testing.T) {
+	db := temp(t)
+	m := msg("A", "halo")
+	m.FromMe, m.Status = true, StatusSent
+	must(t, db.Save(m))
+	gagal := m
+	gagal.ID, gagal.Status = "B", StatusFailed
+	must(t, db.Save(gagal))
+	must(t, db.Save(msg("C", "dari budi")))
+	status := func(id string) int { return count(t, db, `SELECT status FROM messages WHERE id = ?`, id) }
+
+	must(t, db.Receipt(budi, []string{"A", "B", "C"}, StatusRead))
+	must(t, db.Receipt(budi, []string{"A"}, StatusDelivered)) // datang belakangan, tidak boleh mundur
+	if status("A") != StatusRead || status("B") != StatusFailed || status("C") != StatusUnknown {
+		t.Fatalf("A=%d B=%d C=%d", status("A"), status("B"), status("C"))
+	}
+}
+
+func TestUnreadGetNewer(t *testing.T) {
+	db := temp(t)
+	for i, id := range []string{"A", "B", "C"} {
+		m := msg(id, id)
+		m.TS, m.Media = int64(100+i), []byte(id)
+		must(t, db.Save(m))
+	}
+	_, err := db.Exec(`UPDATE chats SET unread = 2`)
+	must(t, err)
+	ms, err := db.Unread(budi)
+	must(t, err)
+	if len(ms) != 2 || ms[0].ID != "B" || ms[1].ID != "C" {
+		t.Fatalf("Unread = %+v", ms)
+	}
+	m, ok, err := db.Get(budi, "A")
+	must(t, err)
+	if !ok || m.Text != "A" || string(m.Media) != "A" {
+		t.Fatalf("Get = %+v %v", m, ok)
+	}
+	if _, ok, err = db.Get(budi, "Z"); ok || err != nil {
+		t.Fatalf("Get Z = %v %v", ok, err)
+	}
+	if n, err := db.Newer(budi, 100); n != 2 || err != nil {
+		t.Fatalf("Newer = %d %v", n, err)
+	}
+}

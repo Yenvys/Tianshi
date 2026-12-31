@@ -2,10 +2,10 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"whatsli/internal/app"
-	"whatsli/internal/ipc"
+	"whatsli/internal/book"
 	"whatsli/internal/wa"
 )
 
@@ -23,7 +23,7 @@ var loginCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		phone, _ := cmd.Flags().GetString("phone")
-		phone, err := digits(phone)
+		phone, err := book.Digits(phone)
 		if err != nil {
 			return err
 		}
@@ -38,7 +38,7 @@ var loginCmd = &cobra.Command{
 				return err
 			}
 			fmt.Printf("Login sebagai %s. Menarik riwayat, bisa beberapa menit. Biarkan HP tetap online...\n", number)
-			return syncAndReport(cmd, c, false, 30*time.Second)
+			return syncAndReport(cmd.Context(), c, false, 30*time.Second)
 		})
 	},
 }
@@ -50,24 +50,19 @@ var syncCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		follow, _ := cmd.Flags().GetBool("follow")
 		return connected(cmd, func(dir string, c *wa.Client) error {
+			ctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
 			if follow {
-				l, err := ipc.Listen(filepath.Join(dir, socket))
+				l, err := serve(ctx, dir, c, func() {
+					fmt.Println("Koneksi diambil alih tampilan layar penuh.")
+					cancel()
+				})
 				if err != nil {
 					return err
 				}
 				defer l.Close()
-				go ipc.Serve(cmd.Context(), l, func(r ipc.Request) ipc.Response {
-					if r.Cmd != "send" {
-						return ipc.Response{Error: "perintah tidak dikenal: " + r.Cmd}
-					}
-					id, err := c.Send(cmd.Context(), r.Chat, r.Text)
-					if err != nil {
-						return ipc.Response{Error: err.Error()}
-					}
-					return ipc.Response{ID: id}
-				})
 			}
-			return syncAndReport(cmd, c, follow, 5*time.Second)
+			return syncAndReport(ctx, c, follow, 5*time.Second)
 		})
 	},
 }
@@ -101,11 +96,11 @@ func init() {
 	syncCmd.Flags().Bool("follow", false, "tetap tersambung sampai Ctrl+C")
 }
 
-func syncAndReport(cmd *cobra.Command, c *wa.Client, follow bool, quiet time.Duration) error {
+func syncAndReport(ctx context.Context, c *wa.Client, follow bool, quiet time.Duration) error {
 	if follow && c.LoggedIn() {
 		fmt.Println("Tersambung terus. Ctrl+C untuk berhenti.")
 	}
-	if err := c.Sync(cmd.Context(), follow, quiet); err != nil {
+	if err := c.Sync(ctx, follow, quiet); err != nil {
 		return err
 	}
 	messages, err := c.DB.CountMessages()
@@ -114,16 +109,4 @@ func syncAndReport(cmd *cobra.Command, c *wa.Client, follow bool, quiet time.Dur
 	}
 	fmt.Printf("Tersimpan: %d pesan.\n", messages)
 	return nil
-}
-
-// digits merapikan nomor seperti "+62 812-3456" jadi "628123456".
-func digits(phone string) (string, error) {
-	out := strings.NewReplacer("+", "", " ", "", "-", "").Replace(phone)
-	if strings.Trim(out, "0123456789") != "" {
-		return "", fmt.Errorf("nomor tidak valid: %q", phone)
-	}
-	if strings.HasPrefix(out, "0") {
-		return "", errors.New("pakai kode negara, misalnya 62812xxxx, bukan 0812xxxx")
-	}
-	return out, nil
 }

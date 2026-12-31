@@ -96,6 +96,7 @@ func (c *Client) drainHistory(ctx context.Context) error {
 		if err := c.DB.DonePending(id); err != nil {
 			return err
 		}
+		c.Changed()
 	}
 }
 

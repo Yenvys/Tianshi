@@ -1,7 +1,7 @@
-package cli
+// Package book menerjemahkan JID ke nama dan pesan ke teks yang aman ditampilkan.
+package book
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,33 +10,32 @@ import (
 	"unicode"
 
 	"whatsli/internal/store"
-	"whatsli/internal/wa"
 )
 
-// book menerjemahkan JID ke nama, dan nama yang diketik user ke JID.
-type book struct {
-	names map[string]string // "~" di depan berarti nama buatan orangnya sendiri, bukan dari kontak kita
-	chats []store.Chat
+// Book menerjemahkan JID ke nama, dan nama yang diketik user ke JID.
+type Book struct {
+	Names map[string]string // "~" di depan berarti nama buatan orangnya sendiri, bukan dari kontak kita
+	Chats []store.Chat
 }
 
-func openBook(ctx context.Context, c *wa.Client) (b book, err error) {
-	if b.chats, err = c.DB.Chats(); err != nil {
+func Open(db *store.DB, names func() (map[string]string, error)) (b Book, err error) {
+	if b.Chats, err = db.Chats(); err != nil {
 		return b, err
 	}
-	if b.names, err = c.Names(ctx); err != nil {
+	if b.Names, err = names(); err != nil {
 		return b, err
 	}
-	for _, chat := range b.chats {
+	for _, chat := range b.Chats {
 		if chat.Name != "" {
-			b.names[chat.JID] = chat.Name
+			b.Names[chat.JID] = chat.Name
 		}
 	}
 	return b, nil
 }
 
-func (b book) name(jid string) string {
-	if n := b.names[jid]; n != "" {
-		return strings.Join(strings.Fields(clean(n)), " ")
+func (b Book) Name(jid string) string {
+	if n := b.Names[jid]; n != "" {
+		return strings.Join(strings.Fields(Clean(n)), " ")
 	}
 	user, server, _ := strings.Cut(jid, "@")
 	if user == "0" {
@@ -48,9 +47,9 @@ func (b book) name(jid string) string {
 	return jid
 }
 
-// resolve tidak pernah menebak: kalau yang cocok lebih dari satu, hasilnya error berisi daftarnya.
+// Resolve tidak pernah menebak: kalau yang cocok lebih dari satu, hasilnya error berisi daftarnya.
 // Untuk mengirim, nama buatan orang lain ditolak karena siapa pun bisa memakai nama "Mama".
-func (b book) resolve(q string, send bool) (string, error) {
+func (b Book) Resolve(q string, send bool) (string, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return "", errors.New("tujuannya kosong")
@@ -62,7 +61,7 @@ func (b book) resolve(q string, send bool) (string, error) {
 		return "", fmt.Errorf("tidak ada chat %q", q)
 	}
 	if strings.Trim(q, "+-0123456789 ") == "" && len(q) >= 8 {
-		number, err := digits(q)
+		number, err := Digits(q)
 		if err != nil {
 			return "", err
 		}
@@ -70,12 +69,12 @@ func (b book) resolve(q string, send bool) (string, error) {
 	}
 
 	pool := map[string]string{}
-	for _, c := range b.chats {
-		pool[c.JID] = b.name(c.JID)
+	for _, c := range b.Chats {
+		pool[c.JID] = b.Name(c.JID)
 	}
 	if send {
-		for jid := range b.names {
-			pool[jid] = b.name(jid)
+		for jid := range b.Names {
+			pool[jid] = b.Name(jid)
 		}
 	}
 	want := strings.ToLower(q)
@@ -108,12 +107,12 @@ func (b book) resolve(q string, send bool) (string, error) {
 	return "", fmt.Errorf("tidak ada chat atau kontak %q", q)
 }
 
-func (b book) list(jids []string) (s string) {
+func (b Book) list(jids []string) (s string) {
 	for i, jid := range jids {
 		if i == 10 {
 			return s + fmt.Sprintf("\n  ... dan %d lagi", len(jids)-i)
 		}
-		s += "\n  " + b.name(jid) + "  " + strings.TrimSuffix(jid, "@s.whatsapp.net")
+		s += "\n  " + b.Name(jid) + "  " + strings.TrimSuffix(jid, "@s.whatsapp.net")
 	}
 	return s
 }
@@ -122,33 +121,43 @@ var labels = map[string]string{
 	"image": "[foto]", "video": "[video]", "audio": "[suara]", "doc": "[file]", "sticker": "[stiker]", "viewonce": "[pesan sekali lihat]",
 }
 
-// line menulis satu pesan. Baris lanjutan menjorok supaya isi pesan tidak bisa menyamar jadi pesan lain.
-func (b book) line(m store.Message) string {
-	who := "Gw"
-	if !m.FromMe {
-		who = b.name(m.Sender)
-	}
-	body := strings.TrimSpace(labels[m.Kind] + " " + clean(m.Text))
+// Body adalah isi pesan yang siap ditampilkan, tanpa nama pengirim.
+func Body(m store.Message) string {
+	body := strings.TrimSpace(labels[m.Kind] + " " + Clean(m.Text))
 	switch {
 	case m.Revoked:
-		body = "[pesan ditarik]"
+		return "[pesan ditarik]"
 	case body == "":
 		body = "[pesan lain]"
 	}
-	if m.EditedTS > 0 && !m.Revoked {
+	if m.EditedTS > 0 {
 		body += " [diedit]"
 	}
+	return body
+}
+
+// Sender adalah nama pengirim pesan.
+func (b Book) Sender(m store.Message) string {
+	if m.FromMe {
+		return "Gw"
+	}
+	return b.Name(m.Sender)
+}
+
+// Line menulis satu pesan untuk CLI. Baris lanjutan menjorok supaya isi pesan tidak bisa menyamar jadi pesan lain.
+func (b Book) Line(m store.Message) string {
+	body := Body(m)
 	switch m.Status {
 	case store.StatusPending:
 		body += " [belum terkirim]"
 	case store.StatusFailed:
 		body += " [gagal terkirim]"
 	}
-	return who + ": " + strings.ReplaceAll(body, "\n", "\n      ")
+	return b.Sender(m) + ": " + strings.ReplaceAll(body, "\n", "\n      ")
 }
 
-// clean membuang karakter kontrol, karena isi pesan dan nama ditulis orang lain dan bisa berisi perintah terminal.
-func clean(s string) string {
+// Clean membuang karakter kontrol, karena isi pesan dan nama ditulis orang lain dan bisa berisi perintah terminal.
+func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
@@ -158,4 +167,16 @@ func clean(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// Digits merapikan nomor seperti "+62 812-3456" jadi "628123456".
+func Digits(phone string) (string, error) {
+	out := strings.NewReplacer("+", "", " ", "", "-", "").Replace(phone)
+	if strings.Trim(out, "0123456789") != "" {
+		return "", fmt.Errorf("nomor tidak valid: %q", phone)
+	}
+	if strings.HasPrefix(out, "0") {
+		return "", errors.New("pakai kode negara, misalnya 62812xxxx, bukan 0812xxxx")
+	}
+	return out, nil
 }
