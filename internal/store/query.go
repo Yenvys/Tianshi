@@ -1,0 +1,128 @@
+package store
+
+import (
+	"database/sql"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Nilai kolom messages.status. Pesan dari history sync dan pesan orang lain tidak punya status.
+const (
+	StatusFailed    = -1
+	StatusUnknown   = 0
+	StatusPending   = 1
+	StatusSent      = 2
+	StatusDelivered = 3
+	StatusRead      = 4
+)
+
+// Chats mengurutkan yang disematkan lalu yang terbaru di atas, dan yang diarsipkan di bawah.
+func (db *DB) Chats() ([]Chat, error) {
+	rows, err := db.Query(`SELECT jid, name, last_ts, unread, pinned, archived, muted_until, ephemeral_secs
+		FROM chats WHERE last_ts > 0 ORDER BY archived, pinned DESC, last_ts DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Chat
+	for rows.Next() {
+		var c Chat
+		if err := rows.Scan(&c.JID, &c.Name, &c.LastTS, &c.Unread, &c.Pinned, &c.Archived, &c.MutedUntil, &c.EphemeralSecs); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// EphemeralSecs mengembalikan timer pesan sementara. known false berarti chat-nya belum ada.
+func (db *DB) EphemeralSecs(chat string) (secs int64, known bool, err error) {
+	err = db.QueryRow(`SELECT ephemeral_secs FROM chats WHERE jid = ?`, chat).Scan(&secs)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	return secs, err == nil, err
+}
+
+func (db *DB) CountMessages() (n int, err error) {
+	err = db.QueryRow(`SELECT count(*) FROM messages`).Scan(&n)
+	return n, err
+}
+
+// Messages mengembalikan n pesan terakhir di satu chat, urut lama ke baru.
+func (db *DB) Messages(chat string, n int) ([]Message, error) {
+	return db.messages(`chat_jid = ?`, n, chat)
+}
+
+// Search mencari pesan yang memuat semua kata (atau awalannya), urut lama ke baru. chat kosong berarti semua chat.
+func (db *DB) Search(words, chat string, n int) ([]Message, error) {
+	var q []string
+	for _, w := range strings.Fields(words) {
+		q = append(q, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`) // dikutip supaya bukan sintaks FTS
+	}
+	return db.messages(`rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND ? IN ('', chat_jid)`, n, strings.Join(q, " "), chat)
+}
+
+func (db *DB) messages(where string, n int, args ...any) ([]Message, error) {
+	rows, err := db.Query(`SELECT chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, edited_ts, revoked, expires_ts
+		FROM messages WHERE `+where+` AND (expires_ts = 0 OR expires_ts > ?) ORDER BY ts DESC, rowid DESC LIMIT ?`,
+		append(args, time.Now().Unix(), n)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.Chat, &m.Sender, &m.ID, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Status, &m.EditedTS, &m.Revoked, &m.ExpiresTS); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	slices.Reverse(out)
+	return out, rows.Err()
+}
+
+// SetStatus mencatat hasil pengiriman pesan kita. ts 0 berarti waktunya tidak diubah.
+func (db *DB) SetStatus(chat, id string, status int, ts int64) error {
+	_, err := db.Exec(`UPDATE messages SET status = ?, ts = coalesce(nullif(?, 0), ts) WHERE chat_jid = ? AND id = ? AND from_me = 1`,
+		status, ts, chat, id)
+	return err
+}
+
+// Retext mengisi teks pesan `other` yang tersimpan sebelum whatsli bisa membacanya. Cuma jalan sekali per database.
+func (db *DB) Retext(text func(media []byte) string) error {
+	var done int
+	if err := db.QueryRow(`SELECT count(*) FROM meta WHERE key = 'retext'`).Scan(&done); err != nil || done > 0 {
+		return err
+	}
+	return db.tx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT rowid, media FROM messages WHERE kind = 'other' AND text = '' AND media IS NOT NULL`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		found := map[int64]string{}
+		for rows.Next() {
+			var id int64
+			var media []byte
+			if err := rows.Scan(&id, &media); err != nil {
+				return err
+			}
+			if t := text(media); t != "" {
+				found[id] = t
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for id, t := range found {
+			if _, err := tx.Exec(`UPDATE messages SET text = ? WHERE rowid = ?`, t, id); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`INSERT INTO meta VALUES ('retext', '1') ON CONFLICT DO NOTHING`)
+		return err
+	})
+}

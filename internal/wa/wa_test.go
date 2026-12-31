@@ -14,6 +14,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -273,6 +274,21 @@ func TestLIDBelakangan(t *testing.T) {
 	eq(t, "sesudah", c.rows(t, dump), "62811@s.whatsapp.net|62811@s.whatsapp.net|A|text|halo||0")
 }
 
+// Arsip dan sematan yang diubah di HP harus ikut berubah di sini.
+func TestArsipDanSematan(t *testing.T) {
+	c := client(t)
+	c.wm.Store.LIDs.PutLIDMapping(context.Background(), budiLID, budi)
+	c.handle(live(budi, budi, "A", &waE2E.Message{Conversation: s("halo")}))
+	set := func(on bool) {
+		c.handle(&events.Archive{JID: budiLID, Action: &waSyncAction.ArchiveChatAction{Archived: &on}})
+		c.handle(&events.Pin{JID: budi, Action: &waSyncAction.PinAction{Pinned: &on}})
+	}
+	set(true)
+	eq(t, "dinyalakan", c.rows(t, `SELECT archived||pinned FROM chats`), "11")
+	set(false)
+	eq(t, "dimatikan", c.rows(t, `SELECT archived||pinned FROM chats`), "00")
+}
+
 func TestGagalSimpanTidakDiAck(t *testing.T) {
 	c := client(t)
 	c.DB.Close()
@@ -289,5 +305,44 @@ func TestBelumLogin(t *testing.T) {
 	defer c.Close()
 	if err := c.Sync(context.Background(), false, 0); !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("Sync = %v", err)
+	}
+}
+
+func TestTeksPesanInteraktif(t *testing.T) {
+	quoted := &waE2E.ContextInfo{StanzaID: s("Q"), Expiration: proto.Uint32(60), QuotedMessage: &waE2E.Message{Conversation: s("JANGAN IKUT")}}
+	for name, tc := range map[string]struct {
+		m    *waE2E.Message
+		want string
+	}{
+		"interaktif": {&waE2E.Message{InteractiveMessage: &waE2E.InteractiveMessage{
+			Header: &waE2E.InteractiveMessage_Header{Title: s("Menu")}, Body: &waE2E.InteractiveMessage_Body{Text: s("Pilih satu")}, ContextInfo: quoted,
+			InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
+				Buttons: []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{{Name: s("quick_reply")}}}}}}, "Menu\nPilih satu"},
+		"balasan tombol": {&waE2E.Message{TemplateButtonReplyMessage: &waE2E.TemplateButtonReplyMessage{
+			SelectedID: s("id-1"), SelectedDisplayText: s("Cek saldo"), ContextInfo: quoted}}, "Cek saldo"},
+		"polling": {&waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{Name: s("Makan apa?"), ContextInfo: quoted,
+			Options: []*waE2E.PollCreationMessage_Option{{OptionName: s("Bakso")}, {OptionName: s("Soto")}}}}, "Makan apa?\nBakso\nSoto"},
+	} {
+		kind, text, ctx := content(tc.m)
+		if kind != "other" || text != tc.want || ctx.GetStanzaID() != "Q" || ctx.GetExpiration() != 60 {
+			t.Errorf("%s: %q %q %v", name, kind, text, ctx)
+		}
+	}
+}
+
+func TestNames(t *testing.T) {
+	c, ctx := client(t), context.Background()
+	st := c.wm.Store
+	st.LIDs.PutLIDMapping(ctx, budiLID, budi)
+	st.Contacts.PutPushName(ctx, budiLID, "budi_gaming")
+	st.Contacts.PutContactName(ctx, budi, "Budi", "Budi Santoso")
+	ani := types.NewJID("62822", types.DefaultUserServer)
+	st.Contacts.PutPushName(ctx, ani, "Ani")
+	names, err := c.Names(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names[budi.String()] != "Budi Santoso" || names[ani.String()] != "~Ani" || names[me.String()] != "Gw" || len(names) != 3 {
+		t.Fatalf("%q", names)
 	}
 }

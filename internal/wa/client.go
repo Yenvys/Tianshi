@@ -32,6 +32,7 @@ type Client struct {
 	wm      *whatsmeow.Client
 
 	started    bool
+	sending    atomic.Int32  // Send yang belum selesai, Sync menunggu ini
 	kick       chan struct{} // ada history sync yang perlu diproses, atau koneksi baru tersambung
 	fatal      chan error
 	synced     atomic.Bool  // antrean pesan offline sudah habis
@@ -67,7 +68,11 @@ func Open(ctx context.Context, dir string, debug bool) (*Client, error) {
 		return nil, fmt.Errorf("baca sesi: %w", err)
 	}
 	c.use(device)
-	return c, c.DB.PurgeExpired()
+	if err := errors.Join(c.DB.PurgeExpired(), c.DB.Retext(retext)); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
 }
 
 func (c *Client) use(device *wmstore.Device) {
@@ -78,6 +83,7 @@ func (c *Client) use(device *wmstore.Device) {
 	c.wm.SynchronousAck = true
 	c.wm.EnableDecryptedEventBuffer = true
 	c.wm.ManualHistorySyncDownload = true
+	c.wm.UseRetryMessageStore = true // `wa send` langsung keluar, padahal penerima bisa minta kirim ulang nanti
 	c.wm.AddEventHandlerWithSuccessStatus(c.handle)
 }
 
@@ -212,7 +218,7 @@ func (c *Client) Sync(ctx context.Context, follow bool, quiet time.Duration) err
 				}
 				continue
 			}
-			if idle < quiet {
+			if idle < quiet || c.sending.Load() > 0 {
 				continue
 			}
 			if c.historyErr.Load() {
@@ -260,6 +266,10 @@ func (c *Client) handle(evt any) bool {
 		if e.IsFromMe && (e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypeReadSelf) {
 			err = c.DB.MarkRead(c.canon(e.Chat))
 		}
+	case *events.Archive:
+		err = c.DB.SetArchived(c.canon(e.JID), e.Action.GetArchived())
+	case *events.Pin:
+		err = c.DB.SetPinned(c.canon(e.JID), e.Action.GetPinned())
 	case *events.JoinedGroup:
 		err = c.DB.SetName(e.JID.String(), e.GroupInfo.Name)
 	case *events.GroupInfo:

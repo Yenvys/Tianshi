@@ -9,6 +9,9 @@ import (
 	"syscall"
 )
 
+// ErrLocked: proses lain sedang memegang koneksi.
+var ErrLocked = errors.New("koneksi sedang dipakai")
+
 const errSharingViolation = syscall.Errno(32)
 
 // Dir mengembalikan %LOCALAPPDATA%\whatsli dan membuatnya kalau belum ada.
@@ -31,7 +34,7 @@ func Lock(dir, who string) (release func(), err error) {
 	h, err := syscall.CreateFile(p, syscall.GENERIC_READ|syscall.GENERIC_WRITE, syscall.FILE_SHARE_READ, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if errors.Is(err, errSharingViolation) {
 		holder, _ := os.ReadFile(path)
-		return nil, fmt.Errorf("koneksi sedang dipakai `%s`, tutup dulu", holder)
+		return nil, fmt.Errorf("%w `%s`, tutup dulu", ErrLocked, holder)
 	} else if err != nil {
 		return nil, fmt.Errorf("kunci %s: %w", path, err)
 	}

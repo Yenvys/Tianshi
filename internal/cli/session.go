@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"whatsli/internal/app"
+	"whatsli/internal/ipc"
 	"whatsli/internal/wa"
 )
 
@@ -47,7 +49,24 @@ var syncCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		follow, _ := cmd.Flags().GetBool("follow")
-		return connected(cmd, func(_ string, c *wa.Client) error {
+		return connected(cmd, func(dir string, c *wa.Client) error {
+			if follow {
+				l, err := ipc.Listen(filepath.Join(dir, socket))
+				if err != nil {
+					return err
+				}
+				defer l.Close()
+				go ipc.Serve(cmd.Context(), l, func(r ipc.Request) ipc.Response {
+					if r.Cmd != "send" {
+						return ipc.Response{Error: "perintah tidak dikenal: " + r.Cmd}
+					}
+					id, err := c.Send(cmd.Context(), r.Chat, r.Text)
+					if err != nil {
+						return ipc.Response{Error: err.Error()}
+					}
+					return ipc.Response{ID: id}
+				})
+			}
 			return syncAndReport(cmd, c, follow, 5*time.Second)
 		})
 	},
@@ -89,11 +108,11 @@ func syncAndReport(cmd *cobra.Command, c *wa.Client, follow bool, quiet time.Dur
 	if err := c.Sync(cmd.Context(), follow, quiet); err != nil {
 		return err
 	}
-	var chats, messages int
-	if err := c.DB.QueryRow(`SELECT (SELECT count(*) FROM chats), (SELECT count(*) FROM messages)`).Scan(&chats, &messages); err != nil {
+	messages, err := c.DB.CountMessages()
+	if err != nil {
 		return err
 	}
-	fmt.Printf("Tersimpan: %d chat, %d pesan.\n", chats, messages)
+	fmt.Printf("Tersimpan: %d pesan.\n", messages)
 	return nil
 }
 

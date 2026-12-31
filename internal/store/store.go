@@ -21,6 +21,7 @@ type DB struct{ *sql.DB }
 type Chat struct {
 	JID           string
 	Name          string
+	LastTS        int64
 	Unread        int
 	Pinned        bool
 	Archived      bool
@@ -34,6 +35,9 @@ type Message struct {
 	TS               int64
 	Kind, Text       string
 	QuotedID         string
+	Status           int
+	EditedTS         int64
+	Revoked          bool
 	ExpiresTS        int64 // 0 = tidak kedaluwarsa
 	Media            []byte
 }
@@ -93,9 +97,9 @@ func (db *DB) tx(fn func(*sql.Tx) error) error {
 
 // insert melewati pesan yang sudah ada dan melaporkan apakah pesannya baru.
 func insert(tx *sql.Tx, m Message) (bool, error) {
-	res, err := tx.Exec(`INSERT INTO messages (chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, expires_ts, media)
-		VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (chat_jid, sender_jid, id) DO NOTHING`,
-		m.Chat, m.Sender, m.ID, m.FromMe, m.TS, m.Kind, m.Text, m.QuotedID, m.ExpiresTS, m.Media)
+	res, err := tx.Exec(`INSERT INTO messages (chat_jid, sender_jid, id, from_me, ts, kind, text, quoted_id, status, expires_ts, media)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (chat_jid, sender_jid, id) DO NOTHING`,
+		m.Chat, m.Sender, m.ID, m.FromMe, m.TS, m.Kind, m.Text, m.QuotedID, m.Status, m.ExpiresTS, m.Media)
 	if err != nil {
 		return false, err
 	}
@@ -161,6 +165,16 @@ func (db *DB) Revoke(chat, sender, id string) error {
 
 func (db *DB) MarkRead(chat string) error {
 	_, err := db.Exec(`UPDATE chats SET unread = 0 WHERE jid = ?`, chat)
+	return err
+}
+
+func (db *DB) SetArchived(chat string, on bool) error {
+	_, err := db.Exec(`UPDATE chats SET archived = ? WHERE jid = ?`, on, chat)
+	return err
+}
+
+func (db *DB) SetPinned(chat string, on bool) error {
+	_, err := db.Exec(`UPDATE chats SET pinned = ? WHERE jid = ?`, on, chat)
 	return err
 }
 

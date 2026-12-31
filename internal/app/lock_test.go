@@ -16,7 +16,13 @@ func TestLock(t *testing.T) {
 	if _, err := Lock(dir, "wa login"); err == nil || !strings.Contains(err.Error(), "wa sync") {
 		t.Fatalf("kunci kedua = %v, mau ditolak dan menyebut pemegangnya", err)
 	}
+	if who, pid := Holder(dir); pid != os.Getpid() || !strings.HasPrefix(who, "wa sync") || RAM(pid) == 0 {
+		t.Fatalf("Holder = %q %d, RAM %d", who, pid, RAM(pid))
+	}
 	release()
+	if who, pid := Holder(dir); who != "" || pid != 0 {
+		t.Fatalf("Holder setelah dilepas = %q %d", who, pid)
+	}
 	release, err = Lock(dir, "wa login")
 	if err != nil {
 		t.Fatal(err)

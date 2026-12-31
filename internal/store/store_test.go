@@ -160,3 +160,70 @@ func TestAntreanDanPemilikBertahan(t *testing.T) {
 		t.Fatalf("owner = %q %v", o, err)
 	}
 }
+
+func TestQuery(t *testing.T) {
+	db := temp(t)
+	now := time.Now().Unix()
+	a, b, basi := msg("A", "makanan enak"), msg("B", "jadi, jam 8"), msg("C", "makanan basi")
+	a.TS, b.TS, basi.TS, basi.ExpiresTS = now-300, now-200, now-100, now+1
+	must(t, db.SaveHistory(Chat{JID: budi, Pinned: true}, []Message{a, b, basi}))
+	must(t, db.Save(Message{Chat: "1@g.us", Sender: budi, ID: "G", TS: now, Kind: "text", Text: "makan yuk"}))
+	must(t, db.SetName("1@g.us", "Keluarga"))
+	_, err := db.Exec(`UPDATE messages SET expires_ts = ? WHERE id = 'C'`, now-1) // kedaluwarsa tapi belum sempat dihapus
+	must(t, err)
+
+	chats, err := db.Chats()
+	must(t, err)
+	if len(chats) != 2 || chats[0].JID != budi || chats[1].Name != "Keluarga" || chats[1].Unread != 1 {
+		t.Fatalf("Chats = %+v", chats)
+	}
+	ids := func(ms []Message, err error) (s string) {
+		t.Helper()
+		must(t, err)
+		for _, m := range ms {
+			s += m.ID
+		}
+		return s
+	}
+	for _, tc := range []struct{ what, got, want string }{
+		{"baca urut lama ke baru", ids(db.Messages(budi, 10)), "AB"},
+		{"baca terbaru saja", ids(db.Messages(budi, 1)), "B"},
+		{"cari awalan kata", ids(db.Search("makan", "", 10)), "AG"},
+		{"cari di satu chat", ids(db.Search("makan", budi, 10)), "A"},
+		{"cari dua kata", ids(db.Search("enak makanan", "", 10)), "A"},
+		{"tanda baca bukan sintaks FTS", ids(db.Search(`jadi, "jam* AND (`, "", 10)), ""},
+		{"tanda baca diabaikan", ids(db.Search(`jam 8`, "", 10)), "B"},
+		{"kosong", ids(db.Search(` "" `, "", 10)), ""},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: %q, mau %q", tc.what, tc.got, tc.want)
+		}
+	}
+}
+
+func TestStatusKirim(t *testing.T) {
+	db := temp(t)
+	m := msg("A", "halo")
+	m.FromMe, m.Status = true, StatusPending
+	must(t, db.Save(m))
+	must(t, db.SetStatus(budi, "A", StatusSent, 999))
+	ms, err := db.Messages(budi, 1)
+	must(t, err)
+	if ms[0].Status != StatusSent || ms[0].TS != 999 {
+		t.Fatalf("%+v", ms[0])
+	}
+}
+
+func TestRetextSekaliSaja(t *testing.T) {
+	db := temp(t)
+	m := msg("A", "")
+	m.Kind, m.Media = "other", []byte("Menu utama")
+	must(t, db.Save(m))
+	calls := 0
+	fn := func(b []byte) string { calls++; return string(b) }
+	must(t, db.Retext(fn))
+	must(t, db.Retext(fn))
+	if calls != 1 || count(t, db, match, "menu") != 1 {
+		t.Fatalf("dipanggil %d kali, hasil cari %d", calls, count(t, db, match, "menu"))
+	}
+}

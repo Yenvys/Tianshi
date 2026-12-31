@@ -22,7 +22,7 @@ CREATE TABLE messages (
   kind       TEXT NOT NULL,                 -- text | image | video | audio | doc | sticker | viewonce | other
   text       TEXT NOT NULL DEFAULT '',      -- isi pesan atau caption
   quoted_id  TEXT NOT NULL DEFAULT '',
-  status     INTEGER NOT NULL DEFAULT 0,    -- diisi mulai M2: pending, sent, delivered, read, failed
+  status     INTEGER NOT NULL DEFAULT 0,    -- lihat Status* di query.go
   edited_ts  INTEGER NOT NULL DEFAULT 0,
   revoked    INTEGER NOT NULL DEFAULT 0,
   expires_ts INTEGER NOT NULL DEFAULT 0,    -- 0 = tidak kedaluwarsa

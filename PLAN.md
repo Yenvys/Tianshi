@@ -2,7 +2,7 @@
 
 Satu binary (`wa`) untuk TUI dan CLI. Prioritas utama: **RAM dan CPU serendah mungkin**.
 
-Status: M0 dan M1 selesai, diuji dengan akun asli. Berikutnya M2.
+Status: M0, M1, dan M2 selesai, diuji dengan akun asli. Berikutnya M3.
 
 ## 1. Tujuan
 
@@ -110,6 +110,8 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 
 - Perintah baca punya `--json`, satu objek per baris.
 - `wa send budi` **tidak pernah menebak**. Kalau yang cocok lebih dari satu, tampilkan daftarnya dan keluar dengan error.
+- Nama yang dibuat orangnya sendiri (bukan dari kontak kita) ditandai `~`. `wa send` menolak nama itu dan meminta nomornya, karena siapa pun bisa memakai nama "Mama".
+- Karakter kontrol di pesan dan nama dibuang sebelum ditampilkan, supaya isi pesan orang lain tidak bisa mengendalikan terminal.
 
 ## 6. TUI
 
@@ -172,10 +174,10 @@ go build -tags sqlite_fts5 -ldflags "-s -w" -o bin/wa.exe ./cmd/wa
 **Selesai kalau:** restart tidak perlu login ulang, pesan yang masuk saat whatsli mati muncul setelah `wa sync`, dan tidak ada pesan ganda.
 
 ### M2: CLI
-- [ ] Ambil teks dari pesan tombol/interaktif (bot, akun bisnis), termasuk yang sudah tersimpan sebagai `other`
-- [ ] `chats`, `read`, `search`, `status`, `--json`
-- [ ] `send` lewat koneksi langsung
-- [ ] IPC, lalu `send` titip ke `sync --follow`
+- [x] Ambil teks dari pesan tombol/interaktif (bot, akun bisnis), termasuk yang sudah tersimpan sebagai `other`
+- [x] `chats`, `read`, `search`, `status`, `--json`
+- [x] `send` lewat koneksi langsung
+- [x] IPC, lalu `send` titip ke `sync --follow`
 
 **Selesai kalau:** `wa send` berhasil di kedua jalur, dan pesan yang masuk saat `wa send` berjalan tetap tersimpan.
 
@@ -188,6 +190,7 @@ go build -tags sqlite_fts5 -ldflags "-s -w" -o bin/wa.exe ./cmd/wa
 
 ### M4: TUI dasar
 - [ ] Daftar chat, isi chat, kirim, scroll ke riwayat lama
+- [ ] Folder arsip terpisah seperti di HP. Chat arsip tetap di arsip walau ada pesan baru, tapi jumlah yang belum dibaca kelihatan dari luar
 - [ ] Unread, status terkirim/dibaca, status koneksi
 - [ ] Pencarian
 

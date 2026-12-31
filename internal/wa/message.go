@@ -2,6 +2,8 @@ package wa
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -131,13 +133,64 @@ func content(m *waE2E.Message) (kind, text string, ctx *waE2E.ContextInfo) {
 		}
 		return "doc", text, doc.GetContextInfo()
 	}
-	m.ProtoReflect().Range(func(f protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
-		if !notChat[f.Name()] {
-			kind = "other" // polling, lokasi, kontak, dll.: isinya tetap ada di kolom media
+	// Polling, lokasi, kontak, pesan tombol dari bot, dll.
+	r, fields := m.ProtoReflect(), m.ProtoReflect().Descriptor().Fields()
+	var parts []string
+	for i := range fields.Len() {
+		f := fields.Get(i)
+		if !r.Has(f) || notChat[f.Name()] || f.Message() == nil {
+			continue
 		}
-		return kind == ""
-	})
-	return kind, "", nil
+		kind = "other"
+		sub := r.Get(f).Message()
+		parts = collect(sub, parts)
+		if cf := sub.Descriptor().Fields().ByName("contextInfo"); cf != nil && sub.Has(cf) {
+			ctx, _ = sub.Get(cf).Message().Interface().(*waE2E.ContextInfo)
+		}
+	}
+	return kind, strings.Join(parts, "\n"), ctx
+}
+
+// collect mengambil semua teks yang terlihat di layar, urut sesuai proto-nya.
+func collect(m protoreflect.Message, out []string) []string {
+	fields := m.Descriptor().Fields()
+	for i := range fields.Len() {
+		f := fields.Get(i)
+		if !m.Has(f) || f.IsMap() || f.Name() == "contextInfo" || f.Name() == "nativeFlowMessage" {
+			continue
+		}
+		values := []protoreflect.Value{m.Get(f)}
+		if f.IsList() {
+			values = values[:0]
+			for list, i := m.Get(f).List(), 0; i < list.Len(); i++ {
+				values = append(values, list.Get(i))
+			}
+		}
+		for _, v := range values {
+			if f.Message() != nil {
+				out = collect(v.Message(), out)
+			} else if t := v.String(); visible[f.Name()] && t != "" && !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+var visible = map[protoreflect.Name]bool{
+	"title": true, "text": true, "description": true, "contentText": true, "footerText": true, "hydratedTitleText": true,
+	"hydratedContentText": true, "hydratedFooterText": true, "selectedDisplayText": true, "displayText": true, "displayName": true,
+	"name": true, "address": true, "optionName": true, "messageText": true, "caption": true,
+}
+
+// retext membaca ulang teks pesan `other` yang sudah tersimpan.
+func retext(media []byte) string {
+	var m waE2E.Message
+	if proto.Unmarshal(media, &m) != nil {
+		return ""
+	}
+	_, text, _ := content(&m)
+	return text
 }
 
 var notChat = map[protoreflect.Name]bool{
@@ -146,4 +199,5 @@ var notChat = map[protoreflect.Name]bool{
 	"keepInChatMessage": true, "pinInChatMessage": true, "encCommentMessage": true, "encEventResponseMessage": true,
 	"secretEncryptedMessage": true, "stickerSyncRmrMessage": true, "messageHistoryBundle": true, "messageHistoryNotice": true,
 	"placeholderMessage": true, "groupRootKeyShare": true, "rootSecretDistributeMessage": true, "albumMessage": true,
+	"groupStatusMentionMessage": true,
 }

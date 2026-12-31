@@ -195,16 +195,21 @@ func (c *Client) feed(ctx context.Context, raw []byte) error {
 			chat.Name = conv.GetName()
 		}
 		msgs := make([]store.Message, 0, len(conv.GetMessages()))
+		var bad error
 		for _, hm := range conv.GetMessages() {
 			e, err := c.wm.ParseWebMessage(jid, hm.GetMessage())
 			if err != nil {
-				c.log.Warnf("Lewati pesan history: %v", err)
+				bad = err
 				continue
 			}
 			if m, ok := c.convert(e); ok {
 				msgs = append(msgs, m)
 			}
 		}
+		if bad != nil {
+			c.log.Errorf("Ada pesan riwayat di %s yang tidak bisa dibaca: %v", chat.JID, bad)
+		}
+		c.log.Debugf("Riwayat %s: %d dari %d disimpan, sisanya bukan isi chat", chat.JID, len(msgs), len(conv.GetMessages()))
 		if err := c.DB.SaveHistory(chat, msgs); err != nil {
 			return err
 		}
