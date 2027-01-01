@@ -44,6 +44,7 @@ func (m *model) gotSelf(r selfMsg) {
 
 // openPage membuka satu halaman setelan di tempat isi chat.
 func (m *model) openPage(id string) tea.Cmd {
+	dropArt("kompas")
 	m.forward, m.searching, m.hits = store.Message{}, false, nil
 	m.about = &about{page: id}
 	m.layoutAbout()

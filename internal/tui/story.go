@@ -26,9 +26,9 @@ func (m *model) tick() tea.Cmd {
 	return m.after(tickEvery, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-// ornate: ada ornamen di layar.
+// ornate: animasi ornamen jalan hanya di layar awal (welcome screen) supaya RAM dan CPU di dalam chat/profil ~0%.
 func (m *model) ornate() bool {
-	return m.headH() > 1 || m.artH() > 0 || m.chat == "" && m.about == nil && !m.searching && m.wide() && m.compassW() > 0
+	return m.chat == "" && m.about == nil && !m.searching && m.wide() && m.compassW() > 0
 }
 
 // playing: status yang terbuka sedang berjalan sendiri.

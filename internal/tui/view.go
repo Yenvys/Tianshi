@@ -621,7 +621,7 @@ func (m *model) viewContent() []string {
 			continue
 		}
 		if bg != "" && !m.selecting() && l.pic == nil {
-			rendered = overWallpaper(rendered, bg, w, l)
+			rendered = m.cachedWall(y, rendered, bg, w, l)
 		}
 		put(y+1+off, rendered)
 	}
@@ -662,6 +662,13 @@ func (m *model) viewContent() []string {
 	return out
 }
 
+// rowMemo menyimpan hasil tempel wallpaper untuk satu baris agar tidak dihitung ulang tiap tick ornamen.
+type rowMemo struct {
+	src, bg string
+	l, r    int
+	out     string
+}
+
 // overWallpaper menaruh wallpaper redup hanya di ruang kosong luar gelembung (dengan jarak 2 kolom),
 // supaya teks, baris kosong di dalam gelembung, batas gelembung, emoji, dan foto tidak pernah tersentuh.
 func overWallpaper(rendered, bg string, w int, l line) string {
@@ -677,9 +684,23 @@ func overWallpaper(rendered, bg string, w int, l line) string {
 	// +1 karena viewContent menaruh satu spasi di kiri isi baris.
 	clearL := max(0, l.left-1)
 	clearR := min(w, l.right+3)
-	bgFit := fit(bg, w)
 	rowFit := fit(rendered, w)
-	return ansi.Cut(bgFit, 0, clearL) + ansi.Cut(rowFit, clearL, clearR) + ansi.Cut(bgFit, clearR, w)
+	return ansi.Cut(bg, 0, clearL) + ansi.Cut(rowFit, clearL, clearR) + ansi.Cut(bg, clearR, w)
+}
+
+func (m *model) cachedWall(y int, rendered, bg string, w int, l line) string {
+	if len(m.bodyMemo) <= y {
+		grown := make([]rowMemo, y+1)
+		copy(grown, m.bodyMemo)
+		m.bodyMemo = grown
+	}
+	memo := &m.bodyMemo[y]
+	if memo.src == rendered && memo.bg == bg && memo.l == l.left && memo.r == l.right {
+		return memo.out
+	}
+	out := overWallpaper(rendered, bg, w, l)
+	*memo = rowMemo{src: rendered, bg: bg, l: l.left, r: l.right, out: out}
+	return out
 }
 
 func (m *model) hitLine(x store.Message) string {

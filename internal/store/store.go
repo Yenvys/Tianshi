@@ -132,7 +132,7 @@ func OpenSQLite(path string, cacheKB int) (*sql.DB, error) {
 }
 
 func Open(path string) (*DB, error) {
-	conn, err := OpenSQLite(path, 2048)
+	conn, err := OpenSQLite(path, 512)
 	if err != nil {
 		return nil, err
 	}

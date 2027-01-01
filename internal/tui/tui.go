@@ -238,6 +238,10 @@ type model struct {
 	hitTop    int
 	noHits    string
 
+	// Memo baris wallpaper supaya tick ornamen (8x/detik) tidak memotong string ANSI ulang.
+	bodyMemo  []rowMemo
+	aboutMemo []rowMemo
+
 	blurred bool
 	frame   int // nomor gambar ornamen yang bergerak
 	ticking bool
@@ -318,6 +322,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.blurred = false
 	case tea.BlurMsg:
 		m.blurred = true
+		m.trimCaches()
+		debug.FreeOSMemory()
 	case reloadMsg:
 		m.reload()
 	case sentMsg:
@@ -675,6 +681,9 @@ func (m *model) open(chat string) {
 	if m.chat != "" {
 		m.drafts[m.chat] = m.input.Value()
 	}
+	if chat != "" {
+		dropArt("kompas")
+	}
 	m.chat, m.msgs, m.pins, m.lines, m.sel, m.reply = chat, nil, nil, nil, "", store.Message{}
 	m.attach = nil // jangan sampai terkirim ke chat yang salah
 	m.forgetPics()
@@ -688,6 +697,26 @@ func (m *model) open(chat string) {
 }
 
 // closeChat kembali ke layar yang kosong.
+func (m *model) trimCaches() {
+	if m.chat != "" || m.about != nil || m.searching {
+		dropArt("kompas")
+	}
+	if len(m.tiles) > maxTiles {
+		clear(m.tiles)
+	}
+	if m.chat != "" && !m.paneShown() {
+		for _, p := range m.pics {
+			if !p.empty() {
+				p.shot = shot{}
+				if p.state == sharp {
+					p.state = waiting
+				}
+			}
+		}
+	}
+	m.bodyMemo, m.aboutMemo = nil, nil
+}
+
 func (m *model) closeChat() {
 	m.stopPlayer()
 	m.open("")
@@ -955,6 +984,7 @@ func (m *model) stopEdit() {
 // --- pencarian
 
 func (m *model) startSearch() {
+	dropArt("kompas")
 	m.about, m.question = nil, ""
 	m.searching, m.hits, m.noHits, m.focus = true, nil, "", onQuery
 	m.forward = store.Message{}

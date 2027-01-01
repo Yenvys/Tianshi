@@ -54,7 +54,7 @@ func Open(ctx context.Context, dir string, out io.Writer, debug bool) (*Client, 
 	if c.DB, err = store.Open(filepath.Join(dir, "messages.db")); err != nil {
 		return nil, err
 	}
-	session, err := store.OpenSQLite(filepath.Join(dir, "session.db"), 512)
+	session, err := store.OpenSQLite(filepath.Join(dir, "session.db"), 256)
 	if err != nil {
 		c.Close()
 		return nil, err

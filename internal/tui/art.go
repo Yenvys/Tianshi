@@ -9,7 +9,7 @@ import (
 
 // Ornamen digambar di titik braille: satu huruf berisi 2 x 4 titik dengan satu warna. Semuanya dihitung dari
 // ukuran layar dan nomor gambar, jadi detailnya ikut ruang yang ada dan gerakannya berulang tanpa sambungan.
-const artLoop = 48 // gambar dalam satu putaran
+const artLoop = 24 // gambar dalam satu putaran (24 tetap mulus dan memangkas setengah RAM cache)
 
 var arts = map[string]func(c *canvas, t float64){"kompas": drawCompass, "awan": drawClouds, "logo": drawLogo}
 
@@ -34,6 +34,15 @@ func art(name string, cols, rows, i int) []string {
 		loop[i] = drawArt(name, cols, rows, i)
 	}
 	return loop[i]
+}
+
+// dropArt menghapus cache satu ornamen (mis. kompas saat chat dibuka) supaya RAM tidak tertahan.
+func dropArt(name string) {
+	for k := range artCache {
+		if k.name == name {
+			delete(artCache, k)
+		}
+	}
 }
 
 func drawArt(name string, cols, rows, i int) []string {
@@ -77,6 +86,10 @@ func wallpaper(cols, rows int) []string {
 		}
 	}
 	lines := c.linesWith(wallTones[:])
+	// Pad sekali di sini supaya viewContent dan viewAbout tidak memanggil fit() ulang di tiap tick.
+	for i, s := range lines {
+		lines[i] = fit(s, cols)
+	}
 	wallCache[key] = lines
 	return lines
 }
@@ -621,7 +634,7 @@ func drawTitle(i int) []string {
 				if y >= 11 && !edge {
 					tone = 3
 				}
-				wave := float64(x+dx+y) - float64(i%artLoop)*2.9
+				wave := float64(x+dx+y) - float64(i%artLoop)*(140.0/artLoop)
 				if math.Abs(wave) < 7 {
 					tone = min(6, tone+1)
 				}

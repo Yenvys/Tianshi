@@ -19,7 +19,8 @@ import (
 const (
 	faceCols, faceRows = 4, 2 // tempat foto profil di daftar
 	faceSide           = 48   // disimpan sekecil ini, karena bisa ratusan orang
-	maxFaces           = 400  // grup bisa berisi ribuan orang
+	maxFaces           = 100  // grup bisa berisi ribuan orang
+	maxTiles           = 64   // batas tile gambar avatar yang disimpan di RAM
 )
 
 // face adalah foto profil satu orang atau grup.
@@ -161,6 +162,9 @@ func shrink(img image.Image, side int) *image.NRGBA {
 func (m *model) tile(r row, cols, rows int) image.Image {
 	w, h := cols*m.cellW, rows*m.cellH
 	key := fmt.Sprint(r.face, "|", w, "x", h, "|", r.ring, "|", min(r.unread, r.ring))
+	if len(m.tiles) > maxTiles {
+		clear(m.tiles)
+	}
 	img := m.tiles[key]
 	if img == nil {
 		var photo *image.NRGBA
@@ -248,6 +252,9 @@ func drawFace(photo *image.NRGBA, group bool, w, h, ring, fresh int) *image.NRGB
 func (m *model) iconTile(kind string, cols, rows int) image.Image {
 	w, h := cols*m.cellW, rows*m.cellH
 	key := fmt.Sprint("icon:", kind, "|", w, "x", h)
+	if len(m.tiles) > maxTiles {
+		clear(m.tiles)
+	}
 	img := m.tiles[key]
 	if img == nil {
 		img = drawBadgeIcon(kind, w, h)

@@ -46,6 +46,7 @@ func (m *model) openAbout() tea.Cmd {
 	}
 	m.forward = store.Message{}
 	m.input.Blur()
+	dropArt("kompas")
 	m.about, m.focus = &about{}, onAbout
 	return tea.Batch(m.loadAbout(), m.loadPhoto())
 }

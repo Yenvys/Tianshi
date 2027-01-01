@@ -207,6 +207,7 @@ func (m *model) forgetPics() {
 	}
 	m.picCtx, m.stopPics = context.WithCancel(context.Background())
 	m.pics = map[string]*pic{}
+	m.bodyMemo = nil
 }
 
 // caption adalah keterangan di bawah gambar, kosong kalau tidak perlu.

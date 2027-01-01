@@ -187,13 +187,24 @@ func (m *model) viewAbout(out []string) {
 		if y-1 >= len(wall) {
 			return row
 		}
-		bg := fit(wall[y-1], w)
+		bg := wall[y-1]
 		keepL = max(0, keepL)
 		keepR = min(w, keepR)
 		if keepR <= keepL {
 			return bg
 		}
-		return ansi.Cut(bg, 0, keepL) + ansi.Cut(fit(row, w), keepL, keepR) + ansi.Cut(bg, keepR, w)
+		if len(m.aboutMemo) < y {
+			grown := make([]rowMemo, y)
+			copy(grown, m.aboutMemo)
+			m.aboutMemo = grown
+		}
+		memo := &m.aboutMemo[y-1]
+		if memo.src == row && memo.bg == bg && memo.l == keepL && memo.r == keepR {
+			return memo.out
+		}
+		out := ansi.Cut(bg, 0, keepL) + ansi.Cut(fit(row, w), keepL, keepR) + ansi.Cut(bg, keepR, w)
+		*memo = rowMemo{src: row, bg: bg, l: keepL, r: keepR, out: out}
+		return out
 	}
 	for y := 1; y < len(out); y++ {
 		if a.top+y-1 >= len(a.rows) {
