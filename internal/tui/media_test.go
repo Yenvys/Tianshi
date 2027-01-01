@@ -13,7 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // withFiles menaruh satu pesan untuk tiap jenis file di chat Budi, dan mengganti ffmpeg dengan yang palsu.

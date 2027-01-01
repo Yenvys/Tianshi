@@ -15,7 +15,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 func options(names ...string) (out []*waE2E.PollCreationMessage_Option) {

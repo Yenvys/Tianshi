@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 func TestResolve(t *testing.T) {

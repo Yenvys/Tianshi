@@ -11,10 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Yenvys/tianshi/internal/app"
-	"github.com/Yenvys/tianshi/internal/book"
-	"github.com/Yenvys/tianshi/internal/store"
-	"github.com/Yenvys/tianshi/internal/wa"
+	"github.com/Yenvys/Tianshi/internal/app"
+	"github.com/Yenvys/Tianshi/internal/book"
+	"github.com/Yenvys/Tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/wa"
 )
 
 // offline membuka database tanpa menyambung, jadi aman dijalankan bareng `wa sync --follow`.

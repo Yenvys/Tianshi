@@ -9,8 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Yenvys/tianshi/internal/book"
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/book"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // about adalah halaman yang menutupi isi chat: detail chat itu sendiri, atau satu halaman setelan.

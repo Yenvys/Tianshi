@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // save menyimpan pesan yang baru masuk, seperti yang dilakukan sync.

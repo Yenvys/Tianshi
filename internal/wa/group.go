@@ -9,7 +9,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // About mengambil detail grup dan anggotanya, atau info di profil orangnya.

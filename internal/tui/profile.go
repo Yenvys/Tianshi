@@ -10,9 +10,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Yenvys/tianshi/internal/book"
-	"github.com/Yenvys/tianshi/internal/media"
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/book"
+	"github.com/Yenvys/Tianshi/internal/media"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // Batas dari WhatsApp. Info/About baru mendukung durasi sementara (maks. 50 karakter).

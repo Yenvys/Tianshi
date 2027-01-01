@@ -11,9 +11,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Yenvys/tianshi/internal/app"
-	"github.com/Yenvys/tianshi/internal/ipc"
-	"github.com/Yenvys/tianshi/internal/wa"
+	"github.com/Yenvys/Tianshi/internal/app"
+	"github.com/Yenvys/Tianshi/internal/ipc"
+	"github.com/Yenvys/Tianshi/internal/wa"
 )
 
 const socket = "tianshi.sock"
@@ -24,6 +24,10 @@ func connected(cmd *cobra.Command, fn func(dir string, c *wa.Client) error) erro
 	if err != nil {
 		return err
 	}
+	return connectedIn(cmd, dir, fn)
+}
+
+func connectedIn(cmd *cobra.Command, dir string, fn func(dir string, c *wa.Client) error) error {
 	release, err := app.Lock(dir, cmd.CommandPath())
 	if err != nil {
 		return err
@@ -53,9 +57,13 @@ func contend(cmd *cobra.Command, req ipc.Request, fn func(dir string, c *wa.Clie
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	return contendIn(cmd, dir, req, 15*time.Second, fn)
+}
+
+func contendIn(cmd *cobra.Command, dir string, req ipc.Request, wait time.Duration, fn func(dir string, c *wa.Client) error) error {
+	deadline := time.Now().Add(wait)
 	for {
-		err := connected(cmd, fn)
+		err := connectedIn(cmd, dir, fn)
 		if !errors.Is(err, app.ErrLocked) {
 			return err
 		}

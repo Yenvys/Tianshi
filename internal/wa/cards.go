@@ -17,7 +17,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // card membaca pesan yang isinya bukan teks atau file. Baris pertama teksnya adalah judul, dan tiap keterangan

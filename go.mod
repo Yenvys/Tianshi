@@ -1,4 +1,4 @@
-module github.com/Yenvys/tianshi
+module github.com/Yenvys/Tianshi
 
 go 1.27.5
 

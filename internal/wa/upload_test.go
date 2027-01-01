@@ -9,8 +9,8 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/Yenvys/tianshi/internal/media"
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/media"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 func TestPesanFile(t *testing.T) {

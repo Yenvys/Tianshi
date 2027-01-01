@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/Yenvys/tianshi/internal/cli"
+	"github.com/Yenvys/Tianshi/internal/cli"
 )
 
 func main() {

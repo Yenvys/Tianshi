@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // Run membuka layar sampai user keluar. sync jalan selama layar terbuka dan memanggil changed setiap ada yang baru,

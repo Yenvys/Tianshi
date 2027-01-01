@@ -13,9 +13,9 @@ import (
 	"github.com/mdp/qrterminal/v3"
 	"github.com/spf13/cobra"
 
-	"github.com/Yenvys/tianshi/internal/app"
-	"github.com/Yenvys/tianshi/internal/book"
-	"github.com/Yenvys/tianshi/internal/wa"
+	"github.com/Yenvys/Tianshi/internal/app"
+	"github.com/Yenvys/Tianshi/internal/book"
+	"github.com/Yenvys/Tianshi/internal/wa"
 )
 
 var loginCmd = &cobra.Command{

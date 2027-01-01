@@ -15,11 +15,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Yenvys/tianshi/internal/app"
-	"github.com/Yenvys/tianshi/internal/ipc"
-	"github.com/Yenvys/tianshi/internal/store"
-	"github.com/Yenvys/tianshi/internal/tui"
-	"github.com/Yenvys/tianshi/internal/wa"
+	"github.com/Yenvys/Tianshi/internal/app"
+	"github.com/Yenvys/Tianshi/internal/ipc"
+	"github.com/Yenvys/Tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/tui"
+	"github.com/Yenvys/Tianshi/internal/wa"
 )
 
 // pickCmd dijalankan TUI sebagai proses terpisah, lihat app.PickFile.

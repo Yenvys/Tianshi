@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/Yenvys/tianshi/internal/media"
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/media"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // Outgoing adalah satu file yang mau dikirim, beserta cara mengirimnya.

@@ -155,9 +155,41 @@ Pada seluruh sampel di atas, tidak ada proses `ffmpeg` atau `ffplay` yang tertin
 
 ---
 
+## Pengukuran Ulang Build Terbaru (`tianshi.exe`)
+
+Diukur pada **1 Januari 2027** dengan binary `bin\tianshi.exe` (commit `7843bda`, `21.176.832` byte, `-tags sqlite_fts5 -ldflags "-s -w"`), Windows 11, dataset akun asli ±34.812 pesan.
+
+### CLI (`tianshi.exe`)
+
+| Perintah | Private WS puncak (sampel) | Working Set puncak | Waktu hangat | Catatan |
+|---|---|---|---|---|
+| `tianshi chats` | tidak tersampel | tidak tersampel | 63 ms | selesai lebih cepat dari interval sampel CIM 10 ms |
+| `tianshi search yang` | 3,88 MB | 14,10 MB | 77 ms | exit `0` |
+| `tianshi read -n 50` | 4,10 MB | 14,74 MB | 63 ms | exit `0` |
+| `tianshi search a -n 100000` | 25,14 MB | 36,92 MB | 412 ms | ekstrem, exit `0` |
+
+### Uji Skala Data Buatan (`go test -tags sqlite_fts5`)
+
+| Test | Dataset | Durasi | Memori |
+|---|---|---|---|
+| `TestHistorySyncBesarStore` (`internal/store`) | 20.000 pesan (`100 × 200`) | 1,85 dtk | — |
+| `TestHistoryBesarStreaming` (`internal/wa`) | 19.800 pesan non-status (`99 × 200`, protobuf terkompresi) | 2,38 dtk | `HeapAlloc` 3,77 MB → 3,51 MB |
+
+## Cakupan Uji Keandalan
+
+| Skenario | Status | Test / bukti |
+|---|---|---|
+| Reconnect setelah internet terputus | Teruji parsial | Penanganan event `Disconnected`, `StreamReplaced`, dan `LoggedOut` teruji di `TestEventKoneksiTerputusDanDiganti` (`internal/wa`); putus-nyambung internet live belum diuji otomatis |
+| Pemulihan setelah aplikasi crash | Teruji otomatis (simulasi) | Antrean `pending_history` + sisa `history-*.tmp` bertahan dan diputar ulang setelah reopen (`TestCrashRecoveryAntreanDanTmp`, `internal/wa`); pembersihan socket basi (`TestIPC`, `internal/ipc`); kunci OS Windows dilepas otomatis saat proses mati (`internal/app/lock_windows.go`) |
+| History sync dengan dataset besar | Teruji otomatis (data buatan) | 20.000 pesan di `TestHistorySyncBesarStore` (`internal/store`) dan 19.800 pesan streaming di `TestHistoryBesarStreaming` (`internal/wa`); akun asli berskala sangat besar belum diukur ulang |
+| Database rusak atau gagal ditulis | Teruji otomatis | File korup gagal bersih saat `Open`, `PRAGMA query_only = ON` menolak `Save`/`SaveHistory`/`AddPending`/`MarkRead` tanpa panic (`TestDatabaseRusakDanGagalTulis`, `internal/store`), dan gagal simpan tidak di-ack (`TestGagalSimpanTidakDiAck`, `internal/wa`) |
+| Pengiriman pesan saat koneksi dipegang proses lain | Teruji otomatis | `contendIn` mendelegasikan `send` lewat IPC, meneruskan error dari pemegang koneksi, menolak `stop` saat TUI aktif, dan mengembalikan `ErrLocked` bila socket mati (`TestContendDelegasiSaatTerkunci`, `internal/cli`) |
+| Pengujian penggunaan berjam-jam (24 jam+) | Belum diuji | Sampel live terpanjang baru 1 jam pada `wa.exe` FULL dan ±26 menit pada `wa.exe` `--lite` (build lama) |
+
 ## Keterbatasan Pengujian
 
 - TUI belum diuji berjalan seharian penuh (24 jam+).
-- Puncak history sync baru diukur dengan data buatan, belum dengan akun asli berskala besar.
+- Pengukuran TUI FULL & `--lite` pada bagian atas masih menggunakan build lama (`wa.exe`) — perlu pengukuran ulang langsung dengan `tianshi.exe` terbaru.
+- Skenario putus-nyambung koneksi internet nyata dan history sync akun asli berskala sangat besar belum diuji otomatis.
 - Pemantauan 1 jam pada akun asli dilakukan selama penggunaan interaktif biasa, bukan skenario otomatis yang bisa diulang identik.
 - Pengujian baru dilakukan di Windows 11.

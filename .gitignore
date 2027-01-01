@@ -1,4 +1,5 @@
 /bin/
+/dist/
 # session.db = kunci login WhatsApp
 *.db
 *.db-*

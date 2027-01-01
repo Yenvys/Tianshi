@@ -17,7 +17,7 @@ import (
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 
-	"github.com/Yenvys/tianshi/internal/media"
+	"github.com/Yenvys/Tianshi/internal/media"
 )
 
 const (

@@ -14,7 +14,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/Yenvys/tianshi/internal/media"
+	"github.com/Yenvys/Tianshi/internal/media"
 )
 
 // File adalah satu file di komputer ini yang mau dikirim.

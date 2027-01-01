@@ -16,7 +16,7 @@ Client WhatsApp untuk terminal — TUI layar penuh dan CLI dalam satu executable
 
 ## Overview
 
-**Tianshi** (`github.com/Yenvys/tianshi`) adalah client WhatsApp multi-device untuk terminal yang menggabungkan antarmuka TUI layar penuh dengan perintah CLI yang ramah script. Aplikasi utama dikompilasi menjadi satu binary (`tianshi.exe`), sedangkan fitur pengolahan/pemutaran media memakai FFmpeg eksternal bila tersedia.
+**Tianshi** (`github.com/Yenvys/Tianshi`) adalah client WhatsApp multi-device untuk terminal yang menggabungkan antarmuka TUI layar penuh dengan perintah CLI yang ramah script. Aplikasi utama dikompilasi menjadi satu binary (`tianshi.exe`), sedangkan fitur pengolahan/pemutaran media memakai FFmpeg eksternal bila tersedia.
 
 > Implementasi OS saat ini khusus **Windows 10/11**. Dukungan Linux/macOS (binary `tianshi`, konfigurasi `~/.config/tianshi/`) masih berupa rencana dan belum diimplementasikan.
 
@@ -36,12 +36,22 @@ Client WhatsApp untuk terminal — TUI layar penuh dan CLI dalam satu executable
 
 ## Features
 
-- **Tampilan & Mode Ringan:** tema navy-purple dengan bingkai tiang, wallpaper statis, animasi layar awal, notifikasi desktop, dan mode `--lite` tanpa gambar/animasi untuk penggunaan yang lebih ringan.
-- **Chat, Grup, Status & Channel:** pencarian inline, badge belum dibaca, menu klik kanan chat (lihat kontak/info, sematkan, arsipkan, blokir/buka blokir, hapus chat), Status 24 jam, manajemen grup dasar, Channel baca-saja, serta menu **Keluar** (tutup atau logout/ganti sesi).
-- **Pesan & Kartu:** format teks WhatsApp (tebal, miring, coret, kode, kutipan, daftar), balasan, edit, reaksi, bintang, daftar pesan disematkan, teruskan, hapus (termasuk sebagai admin grup), dokumen, polling, kontak, lokasi, dan acara.
-- **Media:** tampil/putar foto, video, video note, stiker (termasuk stiker bersuara), pesan suara dengan gelombang suara, file audio, tempel gambar dari clipboard, dan simpan ke Downloads. *(Dukungan gambar Sixel bergantung pada terminal; fitur media tertentu memerlukan FFmpeg.)*
-- **CLI & Otomasi:** daftar chat, baca riwayat, pencarian FTS5, kirim teks dari argumen/stdin, output `--json`, dan titip kirim ke sesi yang sedang terbuka.
-- **Profil & Privasi:** ubah nama, foto profil, centang biru, privasi status, dan Info/About sementara (`1 jam`, `8 jam`, `1 hari`, `2 hari`, `1 minggu`, atau kustom).
+Status kematangan berdasarkan kode dan cakupan test saat ini (`Stabil`, `Terbatas`, `Belum didukung`):
+
+| Area | Status | Cakupan & catatan |
+|---|---|---|
+| Chat 1:1 & grup | Stabil | Format teks WhatsApp, balasan, edit, reaksi, bintang, daftar pesan disematkan, teruskan, hapus (termasuk sebagai admin grup), arsip, semat chat, blokir, hapus chat, menu klik kanan |
+| Tampilan TUI & `--lite` | Stabil | Tema navy-purple, wallpaper statis, animasi layar awal, pencarian inline, badge belum dibaca, notifikasi desktop, menu **Keluar** (tutup atau logout/ganti sesi) |
+| Media utama | Stabil | Foto, video, dokumen, pesan suara dengan gelombang suara, file audio, tempel gambar dari clipboard, simpan ke Downloads *(olah/putar media memakai FFmpeg; Sixel bergantung pada terminal)* |
+| CLI & otomasi | Stabil | `login`, `logout`, `sync`, `chats`, `read`, `search` (FTS5), `send` (argumen/stdin), `--json`, dan titip kirim IPC saat koneksi dipakai proses lain |
+| Profil & privasi | Stabil | Ubah nama, foto profil (JPEG JFIF 640×640), centang biru, privasi status, dan Info/About sementara (`1 jam`–`1 minggu`/kustom) |
+| Polling, kontak & lokasi | Terbatas | Dapat dikirim & tampil sebagai kartu; polling mendukung vote dari TUI. Belum ada pelacakan *live location* atau edit polling |
+| Channel | Terbatas | Baca-saja (daftar channel diikuti & 50 kiriman terbaru per muat); belum bisa kirim, mengikuti, atau berhenti mengikuti dari TUI |
+| Status (Story) | Terbatas | Status 24 jam (kirim teks/foto/video); belum mendukung kirim dokumen/audio atau seluruh interaksi status |
+| Acara, undangan, paket stiker, video note & stiker bersuara | Terbatas | Hanya baca/tampil/putar (media via FFmpeg); belum bisa membuat atau mengirim jenis baru ini dari TUI |
+| Indikator baca & header grup | Terbatas | Status baca pesan grup berhenti di *terkirim* (belum per anggota); header grup menampilkan total anggota karena jumlah anggota online tidak tersedia |
+| Dukungan Linux/macOS | Belum didukung | Masih berupa rencana (implementasi saat ini khusus Windows 10/11) |
+| Telepon/video call, multi-akun, broadcast/blast | Belum didukung | Tidak direncanakan dalam rilis saat ini |
 
 Detail perintah dan tombol ada di [docs/cli.md](docs/cli.md) dan [docs/shortcuts.md](docs/shortcuts.md).
 
@@ -63,10 +73,28 @@ Detail perintah dan tombol ada di [docs/cli.md](docs/cli.md) dan [docs/shortcuts
 
 ## Installation
 
+### Unduh dari GitHub Releases (disarankan untuk Windows 10/11)
+
+Workflow rilis otomatis sudah tersedia di [.github/workflows/release.yml](.github/workflows/release.yml) untuk menghasilkan aset rilis setiap ada tag `v*`:
+
+- `tianshi-windows-amd64.zip` — arsip berisi `tianshi.exe`, `README.md`, `LICENSE`, dan `CHANGELOG.md`
+- `tianshi.exe` — binary tunggal siap jalan (tanpa perlu memasang Go/GCC)
+- `SHA256SUMS.txt` — checksum SHA-256 untuk verifikasi file
+- Catatan perubahan pada [CHANGELOG.md](CHANGELOG.md)
+
+Unduh dari halaman [Releases](https://github.com/Yenvys/Tianshi/releases) *(setelah tag rilis `v0.1.0` diterbitkan)*, lalu verifikasi checksum di PowerShell:
+
+```powershell
+Get-FileHash .\tianshi-windows-amd64.zip -Algorithm SHA256
+# Bandingkan hasilnya dengan SHA256SUMS.txt
+```
+
+### Build dari source
+
 ```powershell
 # Clone repository
-git clone https://github.com/Yenvys/tianshi.git
-cd tianshi
+git clone https://github.com/Yenvys/Tianshi.git
+cd Tianshi
 
 # (Opsional) Pasang FFmpeg untuk dukungan media
 winget install ffmpeg
@@ -116,13 +144,15 @@ Menjalankan `.\bin\tianshi.exe` saat belum login juga langsung menawarkan kode p
 
 Contoh pengukuran pada satu mesin Windows 11 (`-tags sqlite_fts5 -ldflags "-s -w"`, metrik *private working set*):
 
-| Kondisi | Private WS (sampel) | CPU diam |
-|---|---|---|
-| `sync --follow` (tanpa TUI) | 10,4 MB | ~0% |
-| TUI `--lite` (fresh / idle ±26 mnt / aktif) | 12,3–18,4 MB | 0 ms / 3 dtk |
-| TUI FULL (fresh / stabil usai aktif / puncak aktif berat) | 13,4 / 30,1–31,5 / 43,5 MB | 0 ms / 3 dtk |
+| Binary | Kondisi | Private WS (sampel) | Waktu / CPU diam |
+|---|---|---|---|
+| `tianshi.exe` (`7843bda`) | CLI `search yang` / `read -n 50` / `search a -n 100000` (34,8 rb pesan) | 3,9 / 4,1 / 25,1 MB | 77 / 63 / 412 ms |
+| `tianshi.exe` (`go test`) | Streaming history sync 19.800 pesan (data buatan) | Heap 3,8 → 3,5 MB | 2,38 dtk |
+| `wa.exe` *(lama)* | `sync --follow` (tanpa TUI) | 10,4 MB | ~0% |
+| `wa.exe` *(lama)* | TUI `--lite` (fresh / idle ±26 mnt / aktif) | 12,3–18,4 MB | 0 ms / 3 dtk |
+| `wa.exe` *(lama)* | TUI FULL (fresh / stabil usai aktif / puncak aktif berat) | 13,4 / 30,1–31,5 / 43,5 MB | 0 ms / 3 dtk |
 
-Angka di atas **bukan jaminan pemakaian RAM di semua kondisi**, dan pengukuran diambil pada build terdahulu saat binary masih bernama `wa.exe` (sebelum rename ke `tianshi.exe`). Penggunaan aktual bergantung pada jumlah chat dan pesan yang disinkronkan, media yang dimuat, kondisi koneksi, terminal, konfigurasi sistem, serta durasi aplikasi berjalan. Proses `ffmpeg.exe` berjalan terpisah saat mengolah/memutar media dan langsung dilepas ketika selesai. Metodologi serta pemisahan pengujian akun asli vs data buatan ada di [docs/bench.md](docs/bench.md).
+Angka di atas **bukan jaminan pemakaian RAM di semua kondisi**. Pengukuran TUI masih berasal dari build terdahulu saat binary bernama `wa.exe` (belum diukur ulang dengan TUI `tianshi.exe` terbaru maupun uji soak 24 jam+). Penggunaan aktual bergantung pada jumlah chat dan pesan, media yang dimuat, kondisi koneksi, terminal, konfigurasi sistem, serta durasi aplikasi berjalan. Proses `ffmpeg.exe` berjalan terpisah saat mengolah/memutar media dan langsung dilepas ketika selesai. Rincian pengukuran, matriks uji keandalan, dan keterbatasan pengujian ada di [docs/bench.md](docs/bench.md).
 
 ---
 

@@ -12,7 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 const budi, ani, grup, gw = "62811@s.whatsapp.net", "62822@s.whatsapp.net", "1@g.us", "62800@s.whatsapp.net"

@@ -13,8 +13,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Yenvys/tianshi/internal/book"
-	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/Tianshi/internal/book"
+	"github.com/Yenvys/Tianshi/internal/store"
 )
 
 // Warna palet navy-purple sesuai rancangan Tianshi. Latar dan warna teks biasa dipasang ke terminalnya sendiri, lihat View.
