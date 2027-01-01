@@ -157,9 +157,42 @@ Pada seluruh sampel di atas, tidak ada proses `ffmpeg` atau `ffplay` yang tertin
 
 ## Pengukuran Ulang Build Terbaru (`tianshi.exe`)
 
-Diukur pada **1 Januari 2027** dengan binary `bin\tianshi.exe` (commit `7843bda`, `21.176.832` byte, `-tags sqlite_fts5 -ldflags "-s -w"`), Windows 11, dataset akun asli ±34.812 pesan.
+Diukur pada **1–2 Januari 2027** dengan binary `bin\tianshi.exe` (`-tags sqlite_fts5 -ldflags "-s -w"`), Windows 11, dataset akun asli ±34.812–34.814 pesan.
 
-### CLI (`tianshi.exe`)
+### TUI FULL vs `--lite` (berurutan di `wt.exe`, commit `30eb6c5`, `21.199.360` byte)
+
+| Mode | Checkpoint | PID | Private WS | Working Set | Private Bytes | CPU Total | Delta CPU (3 dtk) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| FULL | `t+5s` | `7880` | 21,43 MB | 42,13 MB | 67,29 MB | 0,797 s | — |
+| FULL | `t+12s` | `7880` | 19,93 MB | 40,79 MB | 65,88 MB | 1,000 s | — |
+| FULL | `t+20s` | `7880` | 23,75 MB | 44,61 MB | 69,62 MB | 1,328 s | — |
+| FULL | `t+23s` | `7880` | 24,09 MB | 44,95 MB | 69,96 MB | 1,469 s | 140,7 ms (~4,7% 1 logical CPU) |
+| `--lite` | `t+5s` | `7020` | 14,79 MB | 33,78 MB | 60,65 MB | 0,156 s | — |
+| `--lite` | `t+12s` | `7020` | 12,93 MB | 31,93 MB | 58,59 MB | 0,156 s | — |
+| `--lite` | `t+20s` | `7020` | 12,93 MB | 31,93 MB | 58,59 MB | 0,156 s | — |
+| `--lite` | `t+23s` | `7020` | 12,93 MB | 31,93 MB | 58,59 MB | 0,156 s | 0 ms |
+
+### Pemantauan 12 Sesi (`tianshi.exe` `30eb6c5`, mode FULL idle di `wt.exe`)
+
+| Cek | Waktu | PID | Private WS | Working Set | Private Bytes | CPU Total | Delta CPU (3 dtk) | `ffmpeg`/`ffplay` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `#0` *(sebelum restart)* | `23:15:33` | `2548` | 17,63 MB | 37,39 MB | 63,73 MB | 0,797 s | 171,9 ms | 0 |
+| `#1` | `23:19:32` | `11276` | 16,11 MB | 36,22 MB | 61,73 MB | 0,797 s | 0 ms | 0 |
+| `#2` | `23:24:28` | `11276` | 16,36 MB | 36,60 MB | 61,98 MB | 0,984 s | 0 ms | 0 |
+| `#3` | `23:29:29` | `11276` | 16,59 MB | 36,87 MB | 62,58 MB | 1,141 s | 0 ms | 0 |
+| `#4` | `23:34:25` | `11276` | 16,46 MB | 36,79 MB | 62,46 MB | 1,406 s | 0 ms | 0 |
+| `#5` | `23:39:36` | `11276` | 16,30 MB | 36,64 MB | 62,29 MB | 1,594 s | 31,2 ms | 0 |
+| `#6` | `23:44:26` | `11276` | 16,52 MB | 36,88 MB | 62,63 MB | 1,781 s | 0 ms | 0 |
+| `#7` | `23:49:26` | `11276` | 16,91 MB | 37,27 MB | 63,04 MB | 1,891 s | 0 ms | 0 |
+| `#8` | `23:54:26` | `11276` | 16,89 MB | 37,26 MB | 62,94 MB | 1,969 s | 0 ms | 0 |
+| `#9` | `23:59:33` | `11276` | 17,14 MB | 37,59 MB | 63,24 MB | 2,219 s | 0 ms | 0 |
+| `#10` | `00:04:27` | `11276` | 16,79 MB | 37,23 MB | 62,76 MB | 2,453 s | 0 ms | 0 |
+| `#11` | `00:09:27` | `11276` | 17,28 MB | 37,73 MB | 63,25 MB | 2,609 s | 0 ms | 0 |
+| `#12` | `00:14:26` | `11276` | 17,06 MB | 37,51 MB | 63,00 MB | 2,797 s | 0 ms | 0 |
+
+Ringkasan `PID 11276` (`#1`–`#12`, ±55 menit idle tanpa membuka media berat): Private WS `16,11–17,28 MB` (`+0,95 MB`), CPU total `+2,000 s` (~0,06% dari satu logical CPU), delta 3 dtk `0 ms` pada 11 dari 12 sesi, tidak ada proses `ffmpeg`/`ffplay` tertinggal.
+
+### CLI (`tianshi.exe`, commit `7843bda`, `21.176.832` byte)
 
 | Perintah | Private WS puncak (sampel) | Working Set puncak | Waktu hangat | Catatan |
 |---|---|---|---|---|
@@ -184,12 +217,12 @@ Diukur pada **1 Januari 2027** dengan binary `bin\tianshi.exe` (commit `7843bda`
 | History sync dengan dataset besar | Teruji otomatis (data buatan) | 20.000 pesan di `TestHistorySyncBesarStore` (`internal/store`) dan 19.800 pesan streaming di `TestHistoryBesarStreaming` (`internal/wa`); akun asli berskala sangat besar belum diukur ulang |
 | Database rusak atau gagal ditulis | Teruji otomatis | File korup gagal bersih saat `Open`, `PRAGMA query_only = ON` menolak `Save`/`SaveHistory`/`AddPending`/`MarkRead` tanpa panic (`TestDatabaseRusakDanGagalTulis`, `internal/store`), dan gagal simpan tidak di-ack (`TestGagalSimpanTidakDiAck`, `internal/wa`) |
 | Pengiriman pesan saat koneksi dipegang proses lain | Teruji otomatis | `contendIn` mendelegasikan `send` lewat IPC, meneruskan error dari pemegang koneksi, menolak `stop` saat TUI aktif, dan mengembalikan `ErrLocked` bila socket mati (`TestContendDelegasiSaatTerkunci`, `internal/cli`) |
-| Pengujian penggunaan berjam-jam (24 jam+) | Belum diuji | Sampel live terpanjang baru 1 jam pada `wa.exe` FULL dan ±26 menit pada `wa.exe` `--lite` (build lama) |
+| Pengujian penggunaan berjam-jam (24 jam+) | Belum diuji | Sampel live terpanjang baru ±55 menit idle pada `tianshi.exe` FULL (`30eb6c5`), 1 jam interaktif pada `wa.exe` FULL (`dab6b18`), dan ±26 menit idle pada `wa.exe` `--lite` |
 
 ## Keterbatasan Pengujian
 
 - TUI belum diuji berjalan seharian penuh (24 jam+).
-- Pengukuran TUI FULL & `--lite` pada bagian atas masih menggunakan build lama (`wa.exe`) — perlu pengukuran ulang langsung dengan `tianshi.exe` terbaru.
+- Pemantauan 12 sesi pada `tianshi.exe` (`30eb6c5`) berlangsung dalam kondisi idle (layar awal tanpa pemutaran media berat); sampel aktif berat masih berasal dari build lama (`wa.exe` `dab6b18`).
 - Skenario putus-nyambung koneksi internet nyata dan history sync akun asli berskala sangat besar belum diuji otomatis.
-- Pemantauan 1 jam pada akun asli dilakukan selama penggunaan interaktif biasa, bukan skenario otomatis yang bisa diulang identik.
+- Pemantauan 1 jam pada `wa.exe` dilakukan selama penggunaan interaktif biasa, bukan skenario otomatis yang bisa diulang identik.
 - Pengujian baru dilakukan di Windows 11.

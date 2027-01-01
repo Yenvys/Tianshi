@@ -148,11 +148,12 @@ Contoh pengukuran pada satu mesin Windows 11 (`-tags sqlite_fts5 -ldflags "-s -w
 |---|---|---|---|
 | `tianshi.exe` (`7843bda`) | CLI `search yang` / `read -n 50` / `search a -n 100000` (34,8 rb pesan) | 3,9 / 4,1 / 25,1 MB | 77 / 63 / 412 ms |
 | `tianshi.exe` (`go test`) | Streaming history sync 19.800 pesan (data buatan) | Heap 3,8 → 3,5 MB | 2,38 dtk |
+| `tianshi.exe` (`30eb6c5`) | TUI `--lite` fresh `wt.exe` (`t+12s..23s`) | 12,9 MB | 0 ms / 3 dtk |
+| `tianshi.exe` (`30eb6c5`) | TUI FULL idle 12 sesi / ±55 mnt (`wt.exe`) | 16,1–17,3 MB | 0 ms / 3 dtk *(11/12 sesi)* |
 | `wa.exe` *(lama)* | `sync --follow` (tanpa TUI) | 10,4 MB | ~0% |
-| `wa.exe` *(lama)* | TUI `--lite` (fresh / idle ±26 mnt / aktif) | 12,3–18,4 MB | 0 ms / 3 dtk |
-| `wa.exe` *(lama)* | TUI FULL (fresh / stabil usai aktif / puncak aktif berat) | 13,4 / 30,1–31,5 / 43,5 MB | 0 ms / 3 dtk |
+| `wa.exe` *(lama)* | TUI FULL aktif berat (`dab6b18`) | puncak 43,5 MB | — |
 
-Angka di atas **bukan jaminan pemakaian RAM di semua kondisi**. Pengukuran TUI masih berasal dari build terdahulu saat binary bernama `wa.exe` (belum diukur ulang dengan TUI `tianshi.exe` terbaru maupun uji soak 24 jam+). Penggunaan aktual bergantung pada jumlah chat dan pesan, media yang dimuat, kondisi koneksi, terminal, konfigurasi sistem, serta durasi aplikasi berjalan. Proses `ffmpeg.exe` berjalan terpisah saat mengolah/memutar media dan langsung dilepas ketika selesai. Rincian pengukuran, matriks uji keandalan, dan keterbatasan pengujian ada di [docs/bench.md](docs/bench.md).
+Angka di atas **bukan jaminan pemakaian RAM di semua kondisi**. Pemantauan `tianshi.exe` 12 sesi dilakukan dalam kondisi **idle** (belum uji soak 24 jam+ maupun pemakaian aktif berat dengan `tianshi.exe`; puncak aktif berat masih sampel build lama `wa.exe`). Penggunaan aktual bergantung pada jumlah chat dan pesan, media yang dimuat, kondisi koneksi, terminal, konfigurasi sistem, serta durasi aplikasi berjalan. Proses `ffmpeg.exe` berjalan terpisah saat mengolah/memutar media dan langsung dilepas ketika selesai. Rincian pengukuran, matriks uji keandalan, dan keterbatasan pengujian ada di [docs/bench.md](docs/bench.md).
 
 ---
 
