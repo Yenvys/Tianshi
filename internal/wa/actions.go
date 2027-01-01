@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
 	"whatsli/internal/store"
@@ -240,4 +242,124 @@ func forwarded(m store.Message, secs int64) (*waE2E.Message, error) {
 		return &waE2E.Message{LocationMessage: src.LocationMessage}, nil
 	}
 	return nil, errors.New("jenis pesan ini tidak bisa diteruskan")
+}
+
+func (c *Client) chatTarget(chat string) (types.JID, error) {
+	to, err := address(chat)
+	if err != nil {
+		return to, err
+	}
+	if !c.Online() {
+		return to, errors.New("sedang tidak tersambung ke WhatsApp")
+	}
+	return to, nil
+}
+
+func (c *Client) lastKey(chat string) (time.Time, *waCommon.MessageKey, error) {
+	msgs, err := c.DB.Messages(chat, 1)
+	if err != nil || len(msgs) == 0 {
+		return time.Time{}, nil, err
+	}
+	m := msgs[0]
+	to, sender := origin(m)
+	key := &waCommon.MessageKey{
+		RemoteJID: proto.String(to.String()),
+		FromMe:    proto.Bool(m.FromMe),
+		ID:        proto.String(m.ID),
+	}
+	if !m.FromMe && to.Server == types.GroupServer {
+		key.Participant = proto.String(sender.String())
+	}
+	return time.Unix(m.TS, 0), key, nil
+}
+
+// PinChat menyematkan atau melepas sematan satu chat di daftar chat.
+func (c *Client) PinChat(ctx context.Context, chat string, on bool) error {
+	to, err := c.chatTarget(chat)
+	if err != nil {
+		return err
+	}
+	if err := c.wm.SendAppState(ctx, appstate.BuildPin(to, on)); err != nil {
+		return fmt.Errorf("gagal menyematkan chat: %w", err)
+	}
+	return c.DB.SetPinned(chat, on)
+}
+
+// ArchiveChat mengarsipkan atau mengeluarkan satu chat dari arsip.
+// Mengarsipkan otomatis melepas sematan, sama seperti di WhatsApp HP.
+func (c *Client) ArchiveChat(ctx context.Context, chat string, on bool) error {
+	to, err := c.chatTarget(chat)
+	if err != nil {
+		return err
+	}
+	lastTS, lastKey, err := c.lastKey(chat)
+	if err != nil {
+		return err
+	}
+	if err := c.wm.SendAppState(ctx, appstate.BuildArchive(to, on, lastTS, lastKey)); err != nil {
+		return fmt.Errorf("gagal mengarsipkan chat: %w", err)
+	}
+	if err := c.DB.SetArchived(chat, on); err != nil {
+		return err
+	}
+	if on {
+		return c.DB.SetPinned(chat, false)
+	}
+	return nil
+}
+
+// DeleteChat menghapus satu chat di perangkat tertaut dan di database lokal.
+func (c *Client) DeleteChat(ctx context.Context, chat string) error {
+	to, err := c.chatTarget(chat)
+	if err != nil {
+		return err
+	}
+	lastTS, lastKey, err := c.lastKey(chat)
+	if err != nil {
+		return err
+	}
+	if err := c.wm.SendAppState(ctx, appstate.BuildDeleteChat(to, lastTS, lastKey, false)); err != nil {
+		return fmt.Errorf("gagal menghapus chat: %w", err)
+	}
+	return c.DB.DeleteChat(chat)
+}
+
+// Blocked mengembalikan daftar JID yang sedang diblokir.
+func (c *Client) Blocked(ctx context.Context) (map[string]bool, error) {
+	if !c.Online() {
+		return nil, errOffline
+	}
+	bl, err := c.wm.GetBlocklist(ctx, "")
+	if err != nil {
+		return nil, fmt.Errorf("gagal membaca daftar blokir: %w", err)
+	}
+	out := make(map[string]bool, len(bl.Items))
+	for _, it := range bl.Items {
+		if !it.PN.IsEmpty() {
+			out[c.canon(it.PN)] = true
+		}
+		if !it.LID.IsEmpty() {
+			out[c.canon(it.LID)] = true
+		}
+	}
+	return out, nil
+}
+
+// SetBlocked memblokir atau membuka blokir satu kontak pribadi.
+func (c *Client) SetBlocked(ctx context.Context, chat string, on bool) error {
+	to, err := c.chatTarget(chat)
+	if err != nil {
+		return err
+	}
+	if to.Server != types.DefaultUserServer && to.Server != types.HiddenUserServer {
+		return errors.New("cuma kontak pribadi yang bisa diblokir")
+	}
+	action := events.BlocklistChangeActionUnblock
+	if on {
+		action = events.BlocklistChangeActionBlock
+	}
+	if _, err := c.wm.UpdateBlocklist(ctx, to, action, ""); err != nil {
+		return fmt.Errorf("gagal mengubah blokir: %w", err)
+	}
+	return nil
 }

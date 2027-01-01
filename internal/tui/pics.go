@@ -238,8 +238,12 @@ func (p *pic) caption() string {
 		return "◯ Catatan video" + length
 	case p.kind == "image" && p.rows == 0:
 		return "[foto] klik untuk membuka"
+	case p.kind == "sticker" && p.rows == 0 && p.HasAudio:
+		return "[stiker bersuara]" + length + " klik untuk memutar"
 	case p.kind == "sticker" && p.rows == 0:
 		return "[stiker] klik untuk membuka"
+	case p.kind == "sticker" && p.HasAudio:
+		return "♪ stiker audio" + length
 	case p.kind == "video" && !p.auto():
 		return fmt.Sprintf("▶%s  %d MB, klik untuk memutar", length, p.Size>>20)
 	case p.kind == "video":

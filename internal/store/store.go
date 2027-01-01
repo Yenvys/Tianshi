@@ -82,6 +82,7 @@ type Media struct {
 	Voice      bool   // rekaman dari WhatsApp, bukan file lagu
 	Wave       []byte // tinggi gelombang suaranya, 0 sampai 100
 	Round      bool   // video note, yang bentuknya bulat
+	HasAudio   bool   // stiker bersuara (StickerMessage.AudioMessage)
 	Name       string // nama file dokumen
 	Pages      int
 }
@@ -374,6 +375,19 @@ func (db *DB) SetArchived(chat string, on bool) error {
 func (db *DB) SetPinned(chat string, on bool) error {
 	_, err := db.Exec(`UPDATE chats SET pinned = ? WHERE jid = ?`, on, chat)
 	return err
+}
+
+// DeleteChat menghapus satu chat beserta semua pesan, reaksi, dan suara polling di database lokal.
+func (db *DB) DeleteChat(chat string) error {
+	return db.tx(func(tx *sql.Tx) error {
+		for _, table := range []string{"reactions", "votes"} {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE chat_jid = ?`, chat); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`DELETE FROM chats WHERE jid = ?`, chat) // messages dan FTS ikut terhapus lewat ON DELETE CASCADE + trigger
+		return err
+	})
 }
 
 func (db *DB) SetName(chat, name string) error { return setName(db, chat, name) }

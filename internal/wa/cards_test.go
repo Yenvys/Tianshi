@@ -68,6 +68,8 @@ func TestKeteranganFile(t *testing.T) {
 		"C": {PtvMessage: &waE2E.VideoMessage{Seconds: proto.Uint32(9)}},
 		"D": {DocumentMessage: &waE2E.DocumentMessage{FileName: s("a.pdf"), PageCount: proto.Uint32(12), Caption: s("baca ya")}},
 		"E": {VideoMessage: &waE2E.VideoMessage{}},
+		"F": {StickerMessage: &waE2E.StickerMessage{IsAnimated: proto.Bool(true), Audio: &waE2E.StickerMessage_AudioMessage{AudioMessage: &waE2E.AudioMessage{Seconds: proto.Uint32(4)}}}},
+		"G": {StickerMessage: &waE2E.StickerMessage{IsAnimated: proto.Bool(true)}},
 	} {
 		c.handle(live(budi, budi, id, m))
 	}
@@ -89,6 +91,9 @@ func TestKeteranganFile(t *testing.T) {
 	}
 	if m := get("D"); m.Name != "a.pdf" || m.Pages != 12 {
 		t.Errorf("dokumen %+v", m)
+	}
+	if m := get("F"); !m.HasAudio || m.Secs != 4 || get("G").HasAudio {
+		t.Errorf("stiker audio %+v / %+v", m, get("G"))
 	}
 }
 

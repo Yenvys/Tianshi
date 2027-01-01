@@ -118,6 +118,12 @@ func (m *model) play(ctx context.Context, p *player, x store.Message, w, h int) 
 	}
 	if x.Kind == "video" {
 		wg.Go(func() { m.sound(ctx, path) }) // gagal berarti videonya memang tanpa suara
+	} else if x.Kind == "sticker" && p.HasAudio && m.FetchAudio != nil {
+		wg.Go(func() {
+			if ap, err := m.FetchAudio(ctx, x.Chat, x.ID, true); err == nil {
+				m.sound(ctx, ap)
+			}
+		})
 	}
 	err = m.frames(ctx, path, rate, w, h, func(img *image.NRGBA) { send(playMsg{img: img}) })
 	send(playMsg{err: err, over: true})

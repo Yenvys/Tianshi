@@ -74,8 +74,13 @@ type Backend struct {
 	Pin     func(chat, id string, d time.Duration) error
 	Star    func(chat, id string, on bool) error
 	Edit    func(chat, id, text string) error
-	Delete  func(chat, id string, everyone bool) error
-	Forward func(chat, id, to string) error
+	Delete      func(chat, id string, everyone bool) error
+	Forward     func(chat, id, to string) error
+	PinChat     func(chat string, on bool) error
+	ArchiveChat func(chat string, on bool) error
+	DeleteChat  func(chat string) error
+	Blocked     func() (map[string]bool, error)
+	SetBlocked  func(chat string, on bool) error
 
 	SendFile    func(chat, replyTo string, o Outgoing) error
 	PickFile    func() (path string, err error) // kosong kalau batal
@@ -95,8 +100,9 @@ type Backend struct {
 	Leave     func(chat string) error
 
 	Media    func(chat, id string) (store.Media, error)                                    // keterangan filenya, tanpa mengunduh
-	Fetch    func(ctx context.Context, chat, id string, ask bool) (path string, err error) // mengunduh file di satu pesan. ask: boleh minta ke HP kalau sudah hilang dari server
-	SaveFile func(chat, id string) (path string, err error)                                // menyimpannya ke folder Downloads
+	Fetch      func(ctx context.Context, chat, id string, ask bool) (path string, err error) // mengunduh file di satu pesan. ask: boleh minta ke HP kalau sudah hilang dari server
+	FetchAudio func(ctx context.Context, chat, id string, ask bool) (path string, err error) // mengunduh suara pada stiker bersuara
+	SaveFile   func(chat, id string) (path string, err error)                                // menyimpannya ke folder Downloads
 	Notify   func(title, body string)
 
 	Avatar   func(ctx context.Context, jid string, full bool) (path string, err error) // foto profil, kosong kalau tidak ada
@@ -117,6 +123,19 @@ type (
 	markedMsg     struct{ err error }
 	incomingMsg   store.Message
 	logoutDoneMsg struct{ err error }
+	blockedMsg    struct {
+		list map[string]bool
+		err  error
+	}
+	blockedSetMsg struct {
+		chat string
+		on   bool
+		err  error
+	}
+	chatDeletedMsg struct {
+		chat string
+		err  error
+	}
 	doneMsg     struct { // satu aksi dari menu pesan sudah selesai
 		err        error
 		chat, text string // teks yang dikembalikan ke kotak tulis kalau gagal
@@ -207,6 +226,10 @@ type model struct {
 	self        *store.About           // profil kita sendiri, nil kalau belum dimuat
 	memberCount map[string]int         // jumlah anggota grup yang sudah pernah diambil
 	groupAdmin  map[string]bool        // kita admin di grup ini (untuk hapus pesan sebagai admin)
+
+	blocklist    map[string]bool
+	blockLoaded  bool
+	blockLoading bool
 
 	audience *store.Audience // nil kalau belum dimuat
 
@@ -343,6 +366,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		debug.FreeOSMemory()
 	case reloadMsg:
 		m.reload()
+		if m.online && !m.blockLoaded && !m.blockLoading && m.Blocked != nil {
+			cmd = m.loadBlocked()
+		}
 	case sentMsg:
 		cmd = m.finished(msg)
 	case markedMsg:
@@ -433,6 +459,37 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, tea.Quit
+	case blockedMsg:
+		m.blockLoading = false
+		if msg.err == nil {
+			m.blocklist = msg.list
+			m.blockLoaded = true
+		}
+	case blockedSetMsg:
+		if msg.err != nil {
+			m.fail(msg.err)
+			break
+		}
+		if m.blocklist == nil {
+			m.blocklist = map[string]bool{}
+		}
+		m.blocklist[msg.chat] = msg.on
+		if msg.on {
+			m.notice = "Kontak diblokir"
+		} else {
+			m.notice = "Blokir dibuka"
+		}
+	case chatDeletedMsg:
+		if msg.err != nil {
+			m.fail(msg.err)
+			break
+		}
+		if m.chat == msg.chat {
+			m.closeChat()
+			m.about = nil
+		}
+		m.reload()
+		m.notice = "Chat dihapus"
 	case tea.MouseClickMsg:
 		cmd = m.click(msg)
 	case tea.MouseReleaseMsg:
@@ -1436,6 +1493,98 @@ func (m *model) perform(text string, fn func() error) tea.Cmd {
 	return func() tea.Msg { return doneMsg{err: fn(), chat: chat, text: text} }
 }
 
+func (m *model) loadBlocked() tea.Cmd {
+	if m.Blocked == nil || m.blockLoading {
+		return nil
+	}
+	m.blockLoading = true
+	return func() tea.Msg {
+		list, err := m.Blocked()
+		return blockedMsg{list: list, err: err}
+	}
+}
+
+func (m *model) openChatMenu(x, y int, r row) tea.Cmd {
+	if r.id == "" || r.id == rowArsip || m.folder == rowStatus || m.folder == rowSetelan {
+		return nil
+	}
+	id := r.id
+	m.cur = id
+	var items []item
+	viewLabel := "Lihat kontak"
+	isChannel := strings.HasSuffix(id, store.Channel)
+	switch {
+	case strings.HasSuffix(id, "@g.us"):
+		viewLabel = "Info grup"
+	case isChannel:
+		viewLabel = "Info channel"
+	}
+	items = append(items, item{viewLabel, func() tea.Cmd {
+		m.forward = store.Message{}
+		m.input.Blur()
+		m.closePrompt()
+		m.cur = id
+		m.enter()
+		m.about = nil
+		return m.openAbout()
+	}})
+	ci := slices.IndexFunc(m.book.Chats, func(c store.Chat) bool { return c.JID == id })
+	if ci >= 0 && !isChannel {
+		c := m.book.Chats[ci]
+		if m.PinChat != nil {
+			label, note, on := "Sematkan", "Chat disematkan", true
+			if c.Pinned {
+				label, note, on = "Lepas sematan", "Sematan dilepas", false
+			}
+			items = append(items, item{label, func() tea.Cmd {
+				return func() tea.Msg { return doneMsg{err: m.PinChat(id, on), note: note} }
+			}})
+		}
+		if m.ArchiveChat != nil {
+			label, note, on := "Arsipkan chat", "Chat diarsipkan", true
+			if c.Archived {
+				label, note, on = "Keluarkan dari arsip", "Dikeluarkan dari arsip", false
+			}
+			items = append(items, item{label, func() tea.Cmd {
+				return func() tea.Msg { return doneMsg{err: m.ArchiveChat(id, on), note: note} }
+			}})
+		}
+	}
+	if strings.HasSuffix(id, "@s.whatsapp.net") && m.SetBlocked != nil {
+		if m.blocklist[id] {
+			items = append(items, item{"Buka blokir", func() tea.Cmd {
+				return func() tea.Msg { return blockedSetMsg{chat: id, on: false, err: m.SetBlocked(id, false)} }
+			}})
+		} else {
+			items = append(items, item{"Blokir", func() tea.Cmd {
+				m.show(x, y, 1,
+					item{"Ya, blokir", func() tea.Cmd {
+						return func() tea.Msg { return blockedSetMsg{chat: id, on: true, err: m.SetBlocked(id, true)} }
+					}},
+					item{label: "Batal"},
+				)
+				return nil
+			}})
+		}
+	}
+	if ci >= 0 && !isChannel && m.DeleteChat != nil {
+		items = append(items, item{"Hapus chat", func() tea.Cmd {
+			m.show(x, y, 1,
+				item{"Ya, hapus chat", func() tea.Cmd {
+					return func() tea.Msg { return chatDeletedMsg{chat: id, err: m.DeleteChat(id)} }
+				}},
+				item{label: "Batal"},
+			)
+			return nil
+		}})
+	}
+	m.show(x, y, 0, items...)
+	if m.online && !m.blockLoaded && !m.blockLoading && m.Blocked != nil {
+		return m.loadBlocked()
+	}
+	return nil
+}
+
 func (m *model) confirmForward(to string) {
 	msg := m.forward
 	m.show(m.listX()+2, m.sy(m.listHeadH()+(m.curIndex()-m.listTop+1)*m.pitch()+1), 0, item{"Teruskan ke " + ansi.Truncate(m.book.Name(to), 40, "…"), func() tea.Cmd {
@@ -1582,11 +1731,17 @@ func (m *model) click(e tea.MouseClickMsg) tea.Cmd {
 		} else {
 			y -= lh
 		}
-		if at := y/m.pitch() + m.listTop; y/m.pitch() < m.listN() && e.Button == tea.MouseLeft && at < len(m.rows) {
-			m.input.Blur()
-			m.closePrompt()
-			m.cur, m.focus = m.rows[at].id, onList
-			return m.enter()
+		if at := y/m.pitch() + m.listTop; y/m.pitch() < m.listN() && at < len(m.rows) {
+			r := m.rows[at]
+			if e.Button == tea.MouseLeft {
+				m.input.Blur()
+				m.closePrompt()
+				m.cur, m.focus = r.id, onList
+				return m.enter()
+			}
+			if e.Button == tea.MouseRight {
+				return m.openChatMenu(e.X, e.Y, r)
+			}
 		}
 		return nil
 	}

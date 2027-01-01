@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"context"
 	"fmt"
+	"image"
 	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -235,5 +238,89 @@ func TestModeLite(t *testing.T) {
 	if len(artCache) != 0 || len(wallCache) != 0 || len(f.faces) != 0 || len(f.tiles) != 0 {
 		t.Fatalf("cache masih terisi di mode lite: art=%d wall=%d faces=%d tiles=%d",
 			len(artCache), len(wallCache), len(f.faces), len(f.tiles))
+	}
+}
+
+func TestStikerAudio(t *testing.T) {
+	f := start(t, 120, 34)
+	f.save(store.Message{Chat: budi, Sender: budi, ID: "SA1", Kind: "sticker"})
+	f.Media = func(_, id string) (store.Media, error) {
+		if id == "SA1" {
+			return store.Media{W: 512, H: 512, HasAudio: true, Secs: 4}, nil
+		}
+		return store.Media{}, nil
+	}
+	var fetched, played atomic.Int32
+	f.Fetch = func(context.Context, string, string, bool) (string, error) { return "stiker.webp", nil }
+	f.FetchAudio = func(_ context.Context, _, id string, _ bool) (string, error) {
+		if id == "SA1" {
+			fetched.Add(1)
+		}
+		return "suara.ogg", nil
+	}
+	f.frames = func(_ context.Context, _ string, _, _, _ int, _ func(*image.NRGBA)) error { return nil }
+	f.sound = func(_ context.Context, path string) error {
+		if path == "suara.ogg" {
+			played.Add(1)
+		}
+		return nil
+	}
+	f.click("Budi", tea.MouseLeft)
+	f.want("penanda stiker audio", true, "♪ stiker audio 0:04")
+
+	// Mode lite tetap menampilkan info stiker bersuara.
+	f.Lite = true
+	f.layout(anchor{})
+	f.want("penanda lite stiker audio", true, "[stiker bersuara] 0:04 klik untuk memutar")
+
+	// Saat dibuka, audio stiker ikut diunduh dan diputar.
+	f.Lite = false
+	f.layout(anchor{})
+	x := f.msgs[len(f.msgs)-1]
+	f.toggle(x)
+	p := f.player
+	for range p.out {
+	}
+	if fetched.Load() != 1 || played.Load() != 1 {
+		t.Fatalf("audio stiker tidak diputar: fetched=%d played=%d", fetched.Load(), played.Load())
+	}
+}
+
+func TestWallpaperDiSampingMedia(t *testing.T) {
+	w := 80
+	wall := wallpaper(w, 12)
+	// Cari satu baris wallpaper yang punya titik braille di sisi kanan (kolom >= 30).
+	bg := ""
+	for _, s := range wall {
+		if strings.ContainsFunc(ansi.Cut(ansi.Strip(s), 30, w), func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+			bg = s
+			break
+		}
+	}
+	if bg == "" {
+		t.Fatal("wallpaper tidak punya titik braille di sisi kanan")
+	}
+	p := &pic{cols: 16, rows: 6}
+	l := line{msg: 0, pad: 6, pic: p}
+	out := overWallpaper(strings.Repeat(" ", w), bg, w, l, false)
+	plain := ansi.Strip(out)
+	// Di dalam area stiker + halo tidak boleh ada titik wallpaper.
+	if strings.ContainsFunc(ansi.Cut(plain, 5, 25), func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+		t.Fatalf("wallpaper masuk ke area stiker: %q", ansi.Cut(plain, 5, 25))
+	}
+	// Di ruang kosong sebelah kanan stiker wallpaper harus tetap muncul.
+	if !strings.ContainsFunc(ansi.Cut(plain, 30, w), func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+		t.Fatalf("wallpaper hilang di samping stiker: %q", ansi.Cut(plain, 30, w))
+	}
+	// Baris tepat di bawah avatar grup harus menjaga sisi kiri (0..faceCols+3) tetap bersih.
+	outFace := overWallpaper(strings.Repeat(" ", w), bg, w, l, true)
+	if strings.ContainsFunc(ansi.Cut(ansi.Strip(outFace), 0, faceCols+3), func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+		t.Fatalf("wallpaper masuk ke bawah avatar: %q", ansi.Cut(ansi.Strip(outFace), 0, faceCols+3))
+	}
+	// Baris timestamp stiker (non-bubble, l.right == 0) juga tetap menampilkan wallpaper di sisi kanan.
+	tsLine := line{msg: 0, left: 6, end: 18}
+	outTS := overWallpaper("       19:09", bg, w, tsLine, false)
+	if !strings.ContainsFunc(ansi.Cut(ansi.Strip(outTS), 30, w), func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+		t.Fatalf("wallpaper hilang di baris jam stiker: %q", ansi.Cut(ansi.Strip(outTS), 30, w))
 	}
 }

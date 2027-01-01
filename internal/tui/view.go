@@ -624,8 +624,9 @@ func (m *model) viewContent() []string {
 			put(y+1+off, ansi.Cut(s, 0, l.left)+accent2.Render(cmp.Or(l.mark, "▐"))+ansi.Cut(s, l.left+1, w))
 			continue
 		}
-		if bg != "" && !m.selecting() && l.pic == nil {
-			rendered = m.cachedWall(y, rendered, bg, w, l)
+		if bg != "" && !m.selecting() {
+			prevFace := at > 0 && m.lines[at-1].face != ""
+			rendered = m.cachedWall(y, rendered, bg, w, l, prevFace)
 		}
 		put(y+1+off, rendered)
 	}
@@ -673,37 +674,79 @@ type rowMemo struct {
 	out     string
 }
 
-// overWallpaper menaruh wallpaper redup hanya di ruang kosong luar gelembung (dengan jarak 2 kolom),
-// supaya teks, baris kosong di dalam gelembung, batas gelembung, emoji, dan foto tidak pernah tersentuh.
-func overWallpaper(rendered, bg string, w int, l line) string {
-	if l.face != "" {
-		return rendered
-	}
-	if l.right <= l.left {
-		if strings.TrimSpace(ansi.Strip(rendered)) == "" {
-			return bg
+// wallClear menghitung rentang [clearL, clearR) yang harus bebas dari wallpaper (dalam koordinat rendered, +1 spasi kiri).
+func wallClear(rendered string, w int, l line, prevFace bool) (clearL, clearR int, ok bool) {
+	if l.right > l.left {
+		clearL, clearR = max(0, l.left-1), min(w, l.right+3)
+		if l.face != "" || prevFace {
+			clearL = 0
 		}
+		return clearL, clearR, true
+	}
+	if l.msg < 0 {
+		if strings.TrimSpace(ansi.Strip(rendered)) == "" {
+			return 0, 0, true
+		}
+		return 0, 0, false // pil tanggal atau hiasan di luar pesan
+	}
+	clearL, clearR = w, 0
+	if l.pic != nil {
+		clearL = min(clearL, max(0, l.pad-1))
+		clearR = max(clearR, min(w, l.pad+l.pic.cols+3))
+	}
+	if l.face != "" || prevFace {
+		clearL = 0
+		clearR = max(clearR, min(w, faceCols+3))
+	}
+	plain := ansi.Strip(rendered)
+	if strings.TrimSpace(plain) != "" {
+		if start := len(plain) - len(strings.TrimLeft(plain, " ")); start-2 < clearL {
+			clearL = max(0, start-2)
+		}
+		if end := ansi.StringWidth(strings.TrimRight(plain, " ")); end+2 > clearR {
+			clearR = min(w, end+2)
+		}
+	}
+	if clearR <= clearL {
+		return 0, 0, true
+	}
+	return clearL, clearR, true
+}
+
+// overWallpaper menaruh wallpaper redup hanya di ruang kosong luar gelembung/media/avatar (dengan jarak 2 kolom),
+// supaya teks, baris kosong di dalam gelembung, batas gelembung, emoji, dan foto tidak pernah tersentuh.
+func overWallpaper(rendered, bg string, w int, l line, prevFace bool) string {
+	clearL, clearR, ok := wallClear(rendered, w, l, prevFace)
+	if !ok {
 		return rendered
 	}
-	// +1 karena viewContent menaruh satu spasi di kiri isi baris.
-	clearL := max(0, l.left-1)
-	clearR := min(w, l.right+3)
+	if clearR <= clearL {
+		return bg
+	}
 	rowFit := fit(rendered, w)
 	return ansi.Cut(bg, 0, clearL) + ansi.Cut(rowFit, clearL, clearR) + ansi.Cut(bg, clearR, w)
 }
 
-func (m *model) cachedWall(y int, rendered, bg string, w int, l line) string {
+func (m *model) cachedWall(y int, rendered, bg string, w int, l line, prevFace bool) string {
+	clearL, clearR, ok := wallClear(rendered, w, l, prevFace)
+	if !ok {
+		return rendered
+	}
 	if len(m.bodyMemo) <= y {
 		grown := make([]rowMemo, y+1)
 		copy(grown, m.bodyMemo)
 		m.bodyMemo = grown
 	}
 	memo := &m.bodyMemo[y]
-	if memo.src == rendered && memo.bg == bg && memo.l == l.left && memo.r == l.right {
+	if memo.src == rendered && memo.bg == bg && memo.l == clearL && memo.r == clearR {
 		return memo.out
 	}
-	out := overWallpaper(rendered, bg, w, l)
-	*memo = rowMemo{src: rendered, bg: bg, l: l.left, r: l.right, out: out}
+	out := bg
+	if clearR > clearL {
+		rowFit := fit(rendered, w)
+		out = ansi.Cut(bg, 0, clearL) + ansi.Cut(rowFit, clearL, clearR) + ansi.Cut(bg, clearR, w)
+	}
+	*memo = rowMemo{src: rendered, bg: bg, l: clearL, r: clearR, out: out}
 	return out
 }
 

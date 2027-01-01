@@ -90,8 +90,13 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 				Pin:         func(chat, id string, d time.Duration) error { return c.Pin(ctx, chat, id, d) },
 				Star:        func(chat, id string, on bool) error { return c.Star(ctx, chat, id, on) },
 				Edit:        func(chat, id, text string) error { return c.Edit(ctx, chat, id, text) },
-				Delete:      func(chat, id string, everyone bool) error { return c.Delete(ctx, chat, id, everyone) },
-				Forward:     func(chat, id, to string) error { return c.Forward(ctx, chat, id, to) },
+				Delete:       func(chat, id string, everyone bool) error { return c.Delete(ctx, chat, id, everyone) },
+				Forward:      func(chat, id, to string) error { return c.Forward(ctx, chat, id, to) },
+				PinChat:      func(chat string, on bool) error { return c.PinChat(ctx, chat, on) },
+				ArchiveChat:  func(chat string, on bool) error { return c.ArchiveChat(ctx, chat, on) },
+				DeleteChat:   func(chat string) error { return c.DeleteChat(ctx, chat) },
+				Blocked:      func() (map[string]bool, error) { return c.Blocked(ctx) },
+				SetBlocked:   func(chat string, on bool) error { return c.SetBlocked(ctx, chat, on) },
 				SendFile: func(chat, replyTo string, o tui.Outgoing) error {
 					return c.SendFile(ctx, chat, replyTo, wa.File{Path: o.Path, Caption: o.Caption, Kind: o.Kind, Full: o.Full, Once: o.Once, Voice: o.Voice})
 				},
@@ -137,6 +142,9 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 				Fetch: func(ctx context.Context, chat, id string, ask bool) (string, error) {
 					path, _, err := c.Download(ctx, chat, id, ask)
 					return path, err
+				},
+				FetchAudio: func(ctx context.Context, chat, id string, ask bool) (string, error) {
+					return c.DownloadAudio(ctx, chat, id, ask)
 				},
 				SaveFile: func(chat, id string) (string, error) {
 					path, name, err := c.Download(ctx, chat, id, true)

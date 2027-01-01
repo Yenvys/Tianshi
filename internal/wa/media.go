@@ -36,8 +36,30 @@ func (c *Client) Download(ctx context.Context, chat, id string, ask bool) (path,
 	if file == nil {
 		return "", "", errors.New("pesan ini tidak punya file")
 	}
-	name = fileName(m, file)
 	path = filepath.Join(c.dir, "media", fmt.Sprintf("%x", sha256.Sum256([]byte(chat+" "+id))))
+	return c.downloadFile(ctx, m, file, path, fileName(m, file), ask)
+}
+
+// DownloadAudio mengunduh suara yang menempel pada stiker bersuara.
+func (c *Client) DownloadAudio(ctx context.Context, chat, id string, ask bool) (path string, err error) {
+	m, ok, err := c.DB.Get(chat, id)
+	if err != nil {
+		return "", err
+	}
+	if !ok || m.Revoked {
+		return "", errGone
+	}
+	file := stickerAudio(m)
+	if file == nil {
+		return "", errors.New("stiker ini tidak punya suara")
+	}
+	path = filepath.Join(c.dir, "media", fmt.Sprintf("%x", sha256.Sum256([]byte(chat+" "+id+":audio"))))
+	path, _, err = c.downloadFile(ctx, m, file, path, "", ask)
+	return path, err
+}
+
+func (c *Client) downloadFile(ctx context.Context, m store.Message, file whatsmeow.DownloadableMessage, path, name string, ask bool) (string, string, error) {
+	chat := m.Chat
 	if _, err := os.Stat(path); err == nil {
 		return path, name, nil
 	}
@@ -103,6 +125,10 @@ func (c *Client) Media(chat, id string) (out store.Media, err error) {
 	switch x := file.(type) {
 	case *waE2E.AudioMessage:
 		out.Voice, out.Wave = x.GetPTT(), x.GetWaveform()
+	case *waE2E.StickerMessage:
+		if a := x.GetAudioMessage(); a != nil {
+			out.HasAudio, out.Secs = true, int(a.GetSeconds())
+		}
 	case *waE2E.DocumentMessage:
 		out.Name, out.Pages = x.GetFileName(), int(x.GetPageCount())
 	case *waE2E.VideoMessage:
@@ -163,6 +189,20 @@ func attachment(m store.Message) whatsmeow.DownloadableMessage {
 		return src.StickerMessage
 	case src.DocumentMessage != nil:
 		return src.DocumentMessage
+	}
+	return nil
+}
+
+func stickerAudio(m store.Message) whatsmeow.DownloadableMessage {
+	src := &waE2E.Message{}
+	if m.Media == nil || proto.Unmarshal(m.Media, src) != nil {
+		return nil
+	}
+	if child := src.GetAssociatedChildMessage().GetMessage(); child != nil {
+		src = child
+	}
+	if a := src.GetStickerMessage().GetAudioMessage(); a != nil {
+		return a
 	}
 	return nil
 }

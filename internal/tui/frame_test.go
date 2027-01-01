@@ -218,6 +218,92 @@ func TestKeluarLogout(t *testing.T) {
 	}
 }
 
+func TestMenuKlikKananChat(t *testing.T) {
+	f := start(t, 160, 45)
+	var log []string
+	f.PinChat = func(chat string, on bool) error {
+		log = append(log, fmt.Sprintf("pin %s %v", chat, on))
+		return f.DB.SetPinned(chat, on)
+	}
+	f.ArchiveChat = func(chat string, on bool) error {
+		log = append(log, fmt.Sprintf("archive %s %v", chat, on))
+		if err := f.DB.SetArchived(chat, on); err != nil {
+			return err
+		}
+		if on {
+			return f.DB.SetPinned(chat, false)
+		}
+		return nil
+	}
+	f.DeleteChat = func(chat string) error {
+		log = append(log, "delete "+chat)
+		return f.DB.DeleteChat(chat)
+	}
+	f.Blocked = func() (map[string]bool, error) {
+		return map[string]bool{budi: true}, nil
+	}
+	f.SetBlocked = func(chat string, on bool) error {
+		log = append(log, fmt.Sprintf("block %s %v", chat, on))
+		return nil
+	}
+
+	// Baris Arsip tidak punya menu klik kanan.
+	f.click("Arsip", tea.MouseRight)
+	if f.popup != nil {
+		t.Fatal("baris Arsip tidak seharusnya membuka menu")
+	}
+
+	// Klik kanan Budi: harus tampil Lihat kontak, Sematkan, Arsipkan chat, Blokir (lalu Buka blokir setelah blocklist masuk), Hapus chat.
+	f.do(blockedMsg{list: map[string]bool{budi: true}})
+	f.blockLoaded = true
+	f.click("Budi", tea.MouseRight)
+	f.want("menu kontak", true, "Lihat kontak", "Sematkan", "Arsipkan chat", "Buka blokir", "Hapus chat")
+
+	// Sematkan chat
+	px, py := f.at("Sematkan")
+	_, cmd := f.Update(tea.MouseClickMsg{X: px, Y: py, Button: tea.MouseLeft})
+	f.Update(cmd())
+	f.want("disematkan", true, "Chat disematkan")
+
+	// Sekarang berubah jadi Lepas sematan; coba Buka blokir
+	f.click("Budi", tea.MouseRight)
+	f.want("sudah disematkan", true, "Lepas sematan")
+	px, py = f.at("Buka blokir")
+	_, cmd = f.Update(tea.MouseClickMsg{X: px, Y: py, Button: tea.MouseLeft})
+	f.Update(cmd())
+	f.want("buka blokir", true, "Blokir dibuka")
+
+	// Blokir lagi butuh konfirmasi, default Batal
+	f.click("Budi", tea.MouseRight)
+	f.click("Blokir", tea.MouseLeft)
+	f.want("konfirmasi blokir", true, "Ya, blokir", "Batal")
+	f.keys("enter")
+	if f.popup != nil {
+		t.Fatal("Enter seharusnya memilih Batal")
+	}
+
+	// Klik kanan grup: Info grup, tanpa opsi Blokir
+	f.click("Keluarga", tea.MouseRight)
+	f.want("menu grup", true, "Info grup", "Sematkan", "Arsipkan chat", "Hapus chat")
+	f.want("grup tidak bisa diblokir", false, "Blokir", "Buka blokir")
+
+	// Buka Budi lalu Hapus chat lewat konfirmasi
+	f.click("Budi", tea.MouseLeft)
+	f.click("Budi", tea.MouseRight)
+	f.click("Hapus chat", tea.MouseLeft)
+	f.want("konfirmasi hapus chat", true, "Ya, hapus chat", "Batal")
+	px, py = f.at("Ya, hapus chat")
+	_, cmd = f.Update(tea.MouseClickMsg{X: px, Y: py, Button: tea.MouseLeft})
+	f.Update(cmd())
+	f.want("chat terhapus", true, "Chat dihapus")
+	if f.chat != "" {
+		t.Fatalf("chat yang dihapus masih terbuka: %q", f.chat)
+	}
+	if got := strings.Join(log, "\n"); got != "pin "+budi+" true\nblock "+budi+" false\ndelete "+budi {
+		t.Fatalf("aksi = %q", got)
+	}
+}
+
 func quits(cmd tea.Cmd) bool {
 	if cmd == nil {
 		return false

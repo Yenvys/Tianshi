@@ -421,6 +421,32 @@ func TestPesanTerakhirDiDaftar(t *testing.T) {
 	}
 }
 
+func TestDeleteChat(t *testing.T) {
+	db := temp(t)
+	m := msg("D1", "halo dunia")
+	must(t, db.Save(m))
+	must(t, db.React(m.Chat, Reaction{ID: "D1", Sender: "a", Emoji: "👍", TS: 5}))
+	must(t, db.Vote(m.Chat, Reaction{ID: "D1", Sender: "a", Emoji: "0", TS: 5}))
+	other := msg("O1", "tetap ada")
+	other.Chat = "lain@g.us"
+	must(t, db.Save(other))
+	must(t, db.DeleteChat(m.Chat))
+	if n := count(t, db, `SELECT count(*) FROM chats WHERE jid = ?`, m.Chat); n != 0 {
+		t.Fatalf("chat masih ada: %d", n)
+	}
+	for _, table := range []string{"messages", "reactions", "votes"} {
+		if n := count(t, db, `SELECT count(*) FROM `+table+` WHERE chat_jid = ?`, m.Chat); n != 0 {
+			t.Fatalf("%s tersisa: %d", table, n)
+		}
+	}
+	if hits, err := db.Search("dunia", "", 10); err != nil || len(hits) != 0 {
+		t.Fatalf("FTS masih ketemu: %+v, %v", hits, err)
+	}
+	if n := count(t, db, `SELECT count(*) FROM messages WHERE chat_jid = ?`, other.Chat); n != 1 {
+		t.Fatalf("chat lain ikut terhapus: %d", n)
+	}
+}
+
 func TestJumlahStatusDanSisanya(t *testing.T) {
 	db := temp(t)
 	now := time.Now().Unix()
