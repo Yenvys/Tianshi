@@ -480,15 +480,19 @@ func (m *model) info(x store.Message) []string {
 // --- layar
 
 func (m *model) View() tea.View {
+	title := "Tianshi"
+	if m.Lite {
+		title = "Tianshi Lite"
+	}
 	v := tea.NewView("")
-	v.AltScreen, v.ReportFocus, v.MouseMode, v.WindowTitle = true, true, tea.MouseModeCellMotion, "Tianshi"
+	v.AltScreen, v.ReportFocus, v.MouseMode, v.WindowTitle = true, true, tea.MouseModeCellMotion, title
 	v.BackgroundColor, v.ForegroundColor = cBack, cText
 	unread := 0
 	for _, c := range m.book.Chats {
 		unread += c.Unread
 	}
 	if unread > 0 { // kelihatan di judul tab walau sedang di jendela lain
-		v.WindowTitle = fmt.Sprintf("(%d) Tianshi", unread)
+		v.WindowTitle = fmt.Sprintf("(%d) %s", unread, title)
 	}
 	if m.w <= 0 || m.h <= 0 {
 		return v
@@ -586,7 +590,7 @@ func (m *model) viewContent() []string {
 	}
 	h := m.bodyH()
 	var wall []string
-	if !m.isStory() && w >= 24 && h >= 6 {
+	if !m.Lite && !m.isStory() && w >= 24 && h >= 6 {
 		wall = wallpaper(w, h)
 	}
 	for y := range h {

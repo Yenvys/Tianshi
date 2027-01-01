@@ -78,7 +78,7 @@ func (m *model) loadFace() tea.Cmd {
 }
 
 // showFaces: terminalnya bisa menampilkan foto.
-func (m *model) showFaces() bool { return !m.textual() }
+func (m *model) showFaces() bool { return !m.Lite && !m.textual() }
 
 // listFaces: daftarnya kelihatan dan barisnya cukup tinggi untuk foto.
 func (m *model) listFaces() bool {
@@ -319,7 +319,8 @@ func (m *model) subject() string {
 func (m *model) loadPhoto() tea.Cmd {
 	defer m.layoutAbout()
 	a := m.about
-	if a.page == rowPrivasi || a.page == rowPilih {
+	if m.Lite || a.page == rowPrivasi || a.page == rowPilih {
+		a.photo = nil
 		return nil
 	}
 	who, text, frames := m.subject(), m.textual(), m.frames

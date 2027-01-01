@@ -7,7 +7,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var debug bool
+var (
+	debug bool
+	lite  bool
+)
 
 var root = &cobra.Command{
 	Use:          "wa",
@@ -20,6 +23,7 @@ var root = &cobra.Command{
 
 func init() {
 	root.PersistentFlags().BoolVar(&debug, "debug", false, "tampilkan log koneksi")
+	root.Flags().BoolVar(&lite, "lite", false, "mode hemat RAM: tanpa foto profil, Sixel, wallpaper, dan animasi")
 	root.AddCommand(loginCmd, logoutCmd, syncCmd, chatsCmd, readCmd, searchCmd, statusCmd, sendCmd, pickCmd, pasteCmd)
 }
 

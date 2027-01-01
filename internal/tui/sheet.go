@@ -180,7 +180,7 @@ func (m *model) viewAbout(out []string) {
 	out[0] = m.title()
 	indent := strings.Repeat(" ", sx)
 	var wall []string
-	if w >= 30 && len(out) >= 8 {
+	if !m.Lite && w >= 30 && len(out) >= 8 {
 		wall = wallpaper(w, len(out)-1)
 	}
 	wrapWall := func(row string, y, keepL, keepR int) string {

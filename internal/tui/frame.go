@@ -61,6 +61,8 @@ func (m *model) headH() int {
 	switch {
 	case !m.framed():
 		return 0
+	case m.Lite:
+		return 1
 	case m.w >= 100 && m.full >= 34:
 		return 6
 	}
@@ -174,17 +176,20 @@ func (m *model) railStep() (first, step int) {
 // rowAt adalah baris isi tempat nama di baris daftar ke-i.
 func (m *model) rowAt(i int) int { return m.listHeadH() + i*m.pitch() + m.pitch() - 1 }
 
-// artH adalah tinggi awan di bawah menu kiri, 0 kalau tidak muat.
+// artH adalah tinggi awan di bawah menu kiri, 0 kalau tidak muat atau mode lite.
 func (m *model) artH() int {
 	first, step := m.railStep()
-	if free := m.h - first - step*len(pages); m.railW() >= 22 && free >= 5 {
+	if free := m.h - first - step*len(pages); !m.Lite && m.railW() >= 22 && free >= 5 {
 		return min(free, 14)
 	}
 	return 0
 }
 
-// compassW adalah lebar kompas di layar kosong, 0 kalau tidak muat.
+// compassW adalah lebar kompas di layar kosong, 0 kalau tidak muat atau mode lite.
 func (m *model) compassW() int {
+	if m.Lite {
+		return 0
+	}
 	if w := min(m.paneW()-2, (m.h-5)*65/18, 110); w >= 42 {
 		return w
 	}
@@ -251,7 +256,11 @@ func beam(w int, cap string) string {
 }
 
 func (m *model) viewHead() []string {
-	left, right := " > Tianshi v"+m.Version, m.state()+faint.Render(" • ")+time.Now().Format("15:04")+" "
+	left := " > Tianshi v" + m.Version
+	if m.Lite {
+		left += " [lite]"
+	}
+	right := m.state() + faint.Render(" • ") + time.Now().Format("15:04") + " "
 	across := func(left string) string {
 		return left + strings.Repeat(" ", max(1, m.w-ansi.StringWidth(left+right))) + right
 	}
@@ -656,7 +665,21 @@ func (m *model) clickRail(y int, leaving bool) tea.Cmd {
 func (m *model) goTo(id string, leaving bool) tea.Cmd {
 	switch {
 	case id == rowKeluar:
-		return m.quit(leaving)
+		if m.Logout == nil {
+			return m.quit(leaving)
+		}
+		x, y := m.railW()+1, m.full-6
+		m.show(x, y, 0,
+			item{"Tutup aplikasi", func() tea.Cmd { return m.quit(leaving) }},
+			item{"Logout (ganti sesi)", func() tea.Cmd {
+				m.show(x, y, 1,
+					item{"Ya, logout & hapus sesi", m.doLogout},
+					item{label: "Batal"},
+				)
+				return nil
+			}},
+			item{label: "Batal"},
+		)
 	case id == rowStatus && m.forward.ID != "":
 		m.notice = "Pesan tidak bisa diteruskan ke status"
 	case id == rowChannel && m.forward.ID != "":
@@ -678,6 +701,15 @@ func (m *model) goTo(id string, leaving bool) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+func (m *model) doLogout() tea.Cmd {
+	if m.Logout == nil || m.loggingOut {
+		return nil
+	}
+	m.loggingOut = true
+	m.notice = "Memutus sesi..."
+	return func() tea.Msg { return logoutDoneMsg{err: m.Logout()} }
 }
 
 // turn pindah n halaman, berputar di ujungnya.

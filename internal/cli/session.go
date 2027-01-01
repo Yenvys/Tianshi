@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -28,16 +29,9 @@ var loginCmd = &cobra.Command{
 			return err
 		}
 		return connected(cmd, func(_ string, c *wa.Client) error {
-			number, err := c.Login(cmd.Context(), phone, func(qr string) {
-				fmt.Println("\nHP: Setelan > Perangkat tertaut > Tautkan perangkat, lalu scan:")
-				qrterminal.GenerateHalfBlock(qr, qrterminal.L, os.Stdout)
-			}, func(code string) {
-				fmt.Printf("\nHP: Perangkat tertaut > Tautkan dengan nomor telepon, lalu masukkan: %s\n", code)
-			})
-			if err != nil {
+			if err := loginWith(cmd.Context(), c, phone); err != nil {
 				return err
 			}
-			fmt.Printf("Login sebagai %s. Menarik riwayat, bisa beberapa menit. Biarkan HP tetap online...\n", number)
 			return syncAndReport(cmd.Context(), c, false, 30*time.Second)
 		})
 	},
@@ -94,6 +88,36 @@ var logoutCmd = &cobra.Command{
 func init() {
 	loginCmd.Flags().String("phone", "", "pakai kode pairing untuk nomor ini, misalnya 62812xxxx")
 	syncCmd.Flags().Bool("follow", false, "tetap tersambung sampai Ctrl+C")
+}
+
+func promptLogin(ctx context.Context, r io.Reader, c *wa.Client) error {
+	fmt.Print("Belum login. Masukkan nomor untuk kode pairing (mis. 62812xxxx), atau tekan Enter untuk QR: ")
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || strings.TrimSpace(line) == "") {
+		if errors.Is(err, io.EOF) {
+			return wa.ErrNotLoggedIn
+		}
+		return err
+	}
+	phone, err := book.Digits(strings.TrimSpace(line))
+	if err != nil {
+		return err
+	}
+	return loginWith(ctx, c, phone)
+}
+
+func loginWith(ctx context.Context, c *wa.Client, phone string) error {
+	number, err := c.Login(ctx, phone, func(qr string) {
+		fmt.Println("\nHP: Setelan > Perangkat tertaut > Tautkan perangkat, lalu scan:")
+		qrterminal.GenerateHalfBlock(qr, qrterminal.L, os.Stdout)
+	}, func(code string) {
+		fmt.Printf("\nHP: Perangkat tertaut > Tautkan dengan nomor telepon, lalu masukkan: %s\n", code)
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Login sebagai %s. Menarik riwayat, bisa beberapa menit. Biarkan HP tetap online...\n", number)
+	return nil
 }
 
 func syncAndReport(ctx context.Context, c *wa.Client, follow bool, quiet time.Duration) error {

@@ -206,7 +206,7 @@ func (m *model) wipe() tea.Cmd {
 
 // pictures adalah semua gambar di layar. Yang tertutup menu dilewati, karena gambar selalu menutupi teks.
 func (m *model) pictures() (out []tea.Image) {
-	if m.textual() {
+	if m.Lite || m.textual() {
 		return nil
 	}
 	menu := image.Rectangle{}

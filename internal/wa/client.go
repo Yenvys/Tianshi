@@ -22,7 +22,10 @@ import (
 	"whatsli/internal/store"
 )
 
-var ErrNotLoggedIn = errors.New("belum login, jalankan `wa login` dulu")
+var (
+	ErrNotLoggedIn = errors.New("belum login, jalankan `wa login` dulu")
+	ErrLoggedOut   = errors.New("perangkat ini sudah dicabut dari HP, jalankan `wa login` lagi")
+)
 
 type Client struct {
 	DB      *store.DB
@@ -36,6 +39,7 @@ type Client struct {
 	wm      *whatsmeow.Client
 
 	started    bool
+	loggingOut atomic.Bool
 	sending    atomic.Int32  // Send yang belum selesai, Sync menunggu ini
 	kick       chan struct{} // ada history sync yang perlu diproses, atau koneksi baru tersambung
 	fatal      chan error
@@ -175,7 +179,12 @@ func (c *Client) Logout(ctx context.Context) error {
 	if !c.wm.WaitForConnection(30 * time.Second) {
 		return errors.New("tidak bisa tersambung ke WhatsApp")
 	}
-	return c.wm.Logout(ctx)
+	c.loggingOut.Store(true)
+	err := c.wm.Logout(ctx)
+	if err != nil {
+		c.loggingOut.Store(false)
+	}
+	return err
 }
 
 // Sync tersambung dan menyimpan semua yang masuk. Dengan follow, jalan terus sampai ctx selesai.
@@ -312,7 +321,10 @@ func (c *Client) handle(evt any) bool {
 	case *events.OfflineSyncCompleted:
 		c.synced.Store(true)
 	case *events.LoggedOut:
-		c.stop(errors.New("perangkat ini sudah dicabut dari HP, jalankan `wa login` lagi"))
+		if c.loggingOut.Load() {
+			return true
+		}
+		c.stop(ErrLoggedOut)
 	case *events.StreamReplaced:
 		c.stop(errors.New("sesi ini dipakai proses lain"))
 	case *events.ClientOutdated:

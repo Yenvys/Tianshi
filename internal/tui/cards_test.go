@@ -212,3 +212,28 @@ func TestAvatarTransparanDanCincinUtuh(t *testing.T) {
 		}
 	}
 }
+
+func TestModeLite(t *testing.T) {
+	clear(artCache)
+	clear(wallCache)
+	f := start(t, 150, 40)
+	f.Lite = true
+	f.resize(150, 40)
+	f.protocol = tea.ImageProtocolSixel
+	if f.ornate() || f.headH() != 1 || f.artH() != 0 || f.compassW() != 0 || f.showFaces() {
+		t.Fatalf("mode lite masih menyalakan fitur berat: ornate=%v headH=%d artH=%d compassW=%d faces=%v",
+			f.ornate(), f.headH(), f.artH(), f.compassW(), f.showFaces())
+	}
+	v := f.View()
+	if !strings.Contains(v.WindowTitle, "Lite") || len(v.Images) != 0 {
+		t.Fatalf("judul=%q images=%d", v.WindowTitle, len(v.Images))
+	}
+	f.click("Budi", tea.MouseLeft)
+	f.View()
+	f.click("Setelan", tea.MouseLeft)
+	f.View()
+	if len(artCache) != 0 || len(wallCache) != 0 || len(f.faces) != 0 || len(f.tiles) != 0 {
+		t.Fatalf("cache masih terisi di mode lite: art=%d wall=%d faces=%d tiles=%d",
+			len(artCache), len(wallCache), len(f.faces), len(f.tiles))
+	}
+}

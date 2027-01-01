@@ -100,6 +100,10 @@ func (m *model) picFor(x store.Message, cols, rows int) *pic {
 	if x.Kind == "audio" {
 		return p
 	}
+	if m.Lite {
+		p.cols, p.rows, p.shot = 0, 0, shot{}
+		return p
+	}
 	if x.Kind == "sticker" {
 		cols, rows = min(cols, 16), min(rows, 8)
 	} else if p.Round {
@@ -119,7 +123,7 @@ func (m *model) picFor(x store.Message, cols, rows int) *pic {
 
 // load menyiapkan gambar untuk pesan yang kelihatan, dan membuang yang sudah jauh dari layar.
 func (m *model) load() tea.Cmd {
-	if m.chat == "" || m.searching || m.about != nil {
+	if m.Lite || m.chat == "" || m.searching || m.about != nil {
 		return nil
 	}
 	h := m.bodyH()
@@ -232,6 +236,10 @@ func (p *pic) caption() string {
 		return fmt.Sprintf("◯ Catatan video%s  %d MB, klik untuk memutar", length, p.Size>>20)
 	case p.kind == "video" && p.Round:
 		return "◯ Catatan video" + length
+	case p.kind == "image" && p.rows == 0:
+		return "[foto] klik untuk membuka"
+	case p.kind == "sticker" && p.rows == 0:
+		return "[stiker] klik untuk membuka"
 	case p.kind == "video" && !p.auto():
 		return fmt.Sprintf("▶%s  %d MB, klik untuk memutar", length, p.Size>>20)
 	case p.kind == "video":

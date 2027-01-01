@@ -155,7 +155,7 @@ func (m *model) hint() {
 
 // overButton: kolom x di garis atas kotak tulis adalah tombol file.
 func (m *model) overButton(x int) bool {
-	at := m.paneX() + m.paneW() - 1 - len(fileButton)
+	at := m.paneX() + m.paneW() - 2 - len(fileButton)
 	return m.hasButton() && x >= at && x < at+len(fileButton)
 }
 

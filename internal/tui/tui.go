@@ -53,6 +53,7 @@ const (
 
 type Backend struct {
 	DB       *store.DB
+	Lite     bool // mode hemat RAM: tanpa foto profil, Sixel, wallpaper, dan animasi
 	Names    func() (map[string]string, error)
 	Alias    func(user string) string // angka di satu tag ke JID orangnya
 	Send     func(chat, text, replyTo string) error
@@ -102,6 +103,7 @@ type Backend struct {
 	SetName  func(name string) error
 	SetInfo  func(text string) error
 	SetPhoto func(path string) error // kosong berarti dihapus
+	Logout   func() error            // cabut perangkat; file lokal dihapus setelah TUI tertutup
 }
 
 type (
@@ -112,8 +114,9 @@ type (
 		file       *Outgoing // nil untuk pesan teks. Kalau ada, text adalah caption-nya
 		err        error
 	}
-	markedMsg   struct{ err error }
-	incomingMsg store.Message
+	markedMsg     struct{ err error }
+	incomingMsg   store.Message
+	logoutDoneMsg struct{ err error }
 	doneMsg     struct { // satu aksi dari menu pesan sudah selesai
 		err        error
 		chat, text string // teks yang dikembalikan ke kotak tulis kalau gagal
@@ -229,7 +232,8 @@ type model struct {
 	editing store.Message // ID kosong berarti tidak mengedit. Selama mengedit, drafnya disimpan di drafts
 	forward store.Message // pesan yang sedang dipilihkan tujuannya
 	outbox  []sentMsg     // dikirim satu per satu supaya urutannya tidak tertukar
-	leaving bool
+	leaving    bool
+	loggingOut bool
 
 	searching bool
 	query     textinput.Model
@@ -251,8 +255,12 @@ type model struct {
 }
 
 func newModel(b Backend) (*model, error) {
+	idle := idleAfter
+	if b.Lite {
+		idle = 2 * time.Second
+	}
 	m := &model{Backend: b, copy: clipboard.WriteAll, shift: shiftHeld, vscode: os.Getenv("TERM_PROGRAM") == "vscode", drafts: map[string]string{}, input: newInput(), query: newQuery(),
-		frames: media.Frames, sound: media.Sound, cellW: 10, cellH: 20, protocol: tea.ImageProtocolHalfBlocks, idle: time.AfterFunc(idleAfter, debug.FreeOSMemory),
+		frames: media.Frames, sound: media.Sound, cellW: 10, cellH: 20, protocol: tea.ImageProtocolHalfBlocks, idle: time.AfterFunc(idle, debug.FreeOSMemory),
 		faces: map[string]*face{}, tiles: map[string]image.Image{}, memberCount: map[string]int{}, groupAdmin: map[string]bool{}, after: tea.Tick}
 	m.forgetPics()
 	m.count()
@@ -288,7 +296,12 @@ func newQuery() textinput.Model {
 	return q
 }
 
-func (m *model) Init() tea.Cmd { return tea.Batch(tea.RequestImageSupport, clock()) }
+func (m *model) Init() tea.Cmd {
+	if m.Lite {
+		return clock()
+	}
+	return tea.Batch(tea.RequestImageSupport, clock())
+}
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg.(type) { // yang rutin tidak dihitung sebagai kegiatan
@@ -301,7 +314,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.frame++
 		return m, tea.Batch(m.step(), m.mark(), m.wipe(), m.load(), m.tick())
 	}
-	m.idle.Reset(idleAfter)
+	idleWait := idleAfter
+	if m.Lite {
+		idleWait = 2 * time.Second
+	}
+	m.idle.Reset(idleWait)
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -370,6 +387,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.showAbout(msg)
 	case tea.ImageSupportMsg:
+		if m.Lite {
+			break
+		}
 		m.cellW, m.cellH, m.protocol = msg.CellWidth, msg.CellHeight, msg.Protocol
 		if m.vscode { // di sini foto pernah kosong padahal blok warna muncul, dan fitur gambarnya memang mati secara bawaan
 			m.protocol = tea.ImageProtocolHalfBlocks
@@ -406,6 +426,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case incomingMsg:
 		m.notify(store.Message(msg))
+	case logoutDoneMsg:
+		m.loggingOut = false
+		if msg.err != nil {
+			m.fail(msg.err)
+			return m, nil
+		}
+		return m, tea.Quit
 	case tea.MouseClickMsg:
 		cmd = m.click(msg)
 	case tea.MouseReleaseMsg:

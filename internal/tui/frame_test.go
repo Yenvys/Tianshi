@@ -166,6 +166,58 @@ func TestKepalaDanKeluar(t *testing.T) {
 	}
 }
 
+func TestKeluarLogout(t *testing.T) {
+	calls := 0
+	var outErr error
+	f := start(t, 160, 45)
+	f.Logout = func() error {
+		calls++
+		return outErr
+	}
+
+	x, y := f.at("Keluar ")
+	f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	f.want("pilihan keluar", true, "Tutup aplikasi", "Logout (ganti sesi)", "Batal")
+
+	// Tutup aplikasi tidak memanggil Logout.
+	f.click("Tutup aplikasi", tea.MouseLeft)
+	if calls != 0 {
+		t.Fatalf("Logout terpanggil saat Tutup aplikasi: %d", calls)
+	}
+
+	// Gagal logout: tampilkan error, tetap terbuka.
+	outErr = errors.New("offline")
+	f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	f.click("Logout (ganti sesi)", tea.MouseLeft)
+	f.want("konfirmasi logout", true, "Ya, logout & hapus sesi", "Batal")
+	_, cmd := f.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if calls != 0 || f.popup != nil {
+		t.Fatalf("Enter harusnya memilih Batal (calls=%d)", calls)
+	}
+	f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	f.click("Logout (ganti sesi)", tea.MouseLeft)
+	px, py := f.at("Ya, logout & hapus sesi")
+	_, cmd = f.Update(tea.MouseClickMsg{X: px, Y: py, Button: tea.MouseLeft})
+	if cmd == nil {
+		t.Fatal("logout tidak mengembalikan perintah")
+	}
+	if _, q := f.Update(cmd()); quits(q) || calls != 1 || f.loggingOut {
+		t.Fatalf("gagal logout seharusnya tidak keluar (calls=%d, loggingOut=%v)", calls, f.loggingOut)
+	}
+	f.want("pesan gagal", true, "offline")
+
+	// Berhasil logout: keluar dari TUI.
+	outErr = nil
+	f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	f.click("Logout (ganti sesi)", tea.MouseLeft)
+	px, py = f.at("Ya, logout & hapus sesi")
+	_, cmd = f.Update(tea.MouseClickMsg{X: px, Y: py, Button: tea.MouseLeft})
+	_, q := f.Update(cmd())
+	if !quits(q) || calls != 2 {
+		t.Fatalf("logout berhasil seharusnya keluar (quits=%v, calls=%d)", quits(q), calls)
+	}
+}
+
 func quits(cmd tea.Cmd) bool {
 	if cmd == nil {
 		return false
