@@ -73,21 +73,40 @@ Detail perintah dan tombol ada di [docs/cli.md](docs/cli.md) dan [docs/shortcuts
 
 ## Installation
 
-### Unduh dari GitHub Releases (disarankan untuk Windows 10/11)
+### Melalui GitHub Releases (disarankan — Windows 10/11)
 
-Workflow rilis otomatis sudah tersedia di [.github/workflows/release.yml](.github/workflows/release.yml) untuk menghasilkan aset rilis setiap ada tag `v*`:
+Tidak perlu memasang Go atau GCC. Unduh langsung dari [Releases (`v0.1.0`)](https://github.com/Yenvys/Tianshi/releases/tag/v0.1.0) *(atau [rilis terbaru](https://github.com/Yenvys/Tianshi/releases/latest))*:
 
 - `tianshi-windows-amd64.zip` — arsip berisi `tianshi.exe`, `README.md`, `LICENSE`, dan `CHANGELOG.md`
-- `tianshi.exe` — binary tunggal siap jalan (tanpa perlu memasang Go/GCC)
-- `SHA256SUMS.txt` — checksum SHA-256 untuk verifikasi file
+- `tianshi.exe` — binary tunggal siap jalan
+- `SHA256SUMS.txt` — checksum SHA-256 untuk verifikasi integritas file
 - Catatan perubahan pada [CHANGELOG.md](CHANGELOG.md)
 
-Unduh dari halaman [Releases](https://github.com/Yenvys/Tianshi/releases) *(setelah tag rilis `v0.1.0` diterbitkan)*, lalu verifikasi checksum di PowerShell:
+Atau unduh, verifikasi checksum, dan ekstrak lewat PowerShell:
 
 ```powershell
-Get-FileHash .\tianshi-windows-amd64.zip -Algorithm SHA256
-# Bandingkan hasilnya dengan SHA256SUMS.txt
+# Buat folder lalu unduh ZIP + checksum dari rilis v0.1.0
+New-Item -ItemType Directory -Force -Path tianshi | Out-Null
+$base = "https://github.com/Yenvys/Tianshi/releases/download/v0.1.0"
+Invoke-WebRequest "$base/tianshi-windows-amd64.zip" -OutFile "tianshi\tianshi-windows-amd64.zip"
+Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile "tianshi\SHA256SUMS.txt"
+
+# Verifikasi checksum SHA-256 (pastikan cocok dengan SHA256SUMS.txt)
+Get-FileHash "tianshi\tianshi-windows-amd64.zip" -Algorithm SHA256
+Get-Content "tianshi\SHA256SUMS.txt"
+
+# Ekstrak dan jalankan
+Expand-Archive "tianshi\tianshi-windows-amd64.zip" -DestinationPath "tianshi" -Force
+.\tianshi\tianshi.exe
 ```
+
+*(Opsional)* Pasang FFmpeg bila ingin menampilkan, memutar, atau mengirim media:
+
+```powershell
+winget install ffmpeg
+```
+
+Rilis baru dibuat otomatis oleh workflow [.github/workflows/release.yml](.github/workflows/release.yml) setiap ada tag `v*`.
 
 ### Build dari source
 
