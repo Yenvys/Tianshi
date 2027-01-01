@@ -10,7 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 const tickEvery = 125 * time.Millisecond // jarak antar gambar ornamen, sekaligus hitungan waktu status

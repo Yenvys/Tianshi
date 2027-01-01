@@ -11,10 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"whatsli/internal/app"
-	"whatsli/internal/book"
-	"whatsli/internal/store"
-	"whatsli/internal/wa"
+	"github.com/Yenvys/tianshi/internal/app"
+	"github.com/Yenvys/tianshi/internal/book"
+	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/tianshi/internal/wa"
 )
 
 // offline membuka database tanpa menyambung, jadi aman dijalankan bareng `wa sync --follow`.

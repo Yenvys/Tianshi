@@ -14,7 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 const (

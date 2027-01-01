@@ -14,7 +14,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 var errGone = errors.New("pesannya sudah tidak ada")

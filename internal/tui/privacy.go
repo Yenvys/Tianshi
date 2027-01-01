@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 type audienceMsg struct {
@@ -36,19 +36,19 @@ func (m *model) sheetPrivacy(s *sheet) {
 		s.back(m.leaveAbout)
 	}
 	s.open("Pesan", "")
-	m.toggleRow(s, "Centang biru", "Orang tahu kalau pesannya sudah gw baca", m.Receipts, func() tea.Cmd {
+	m.toggleRow(s, "Centang biru", "Tampilkan saat pesan telah dibaca", m.Receipts, func() tea.Cmd {
 		m.flip(&m.Receipts, m.SetReceipts)
 		return nil
 	})
 	s.close()
 	s.open("Status orang lain", "")
-	m.toggleRow(s, "Lihat status diam-diam", "Nama gw tidak muncul di daftar yang sudah melihat", !m.Seen, func() tea.Cmd {
+	m.toggleRow(s, "Lihat status diam-diam", "Sembunyikan nama Anda dari daftar pelihat status", !m.Seen, func() tea.Cmd {
 		m.flip(&m.Seen, m.SetSeen)
 		return nil
 	})
 	s.close()
 
-	s.open("Yang bisa melihat status gw", "")
+	s.open("Pemirsa status saya", "")
 	if m.audience == nil {
 		s.note("Mengambil dari WhatsApp…", faint)
 		s.close()
@@ -63,7 +63,7 @@ func (m *model) sheetPrivacy(s *sheet) {
 	}
 	m.radio(s, "Semua kontak", "", now.Mode == store.AudienceAll, func() tea.Cmd {
 		if now.Mode != store.AudienceAll {
-			m.confirm(m.rowY(), "Ya, semua kontak bisa melihat", audienceSaved, func() error { return m.SetAudience(store.Audience{Mode: store.AudienceAll}) })
+			m.confirm(m.rowY(), "Ya, bagikan ke semua kontak", audienceSaved, func() error { return m.SetAudience(store.Audience{Mode: store.AudienceAll}) })
 		}
 		return nil
 	})
@@ -73,7 +73,7 @@ func (m *model) sheetPrivacy(s *sheet) {
 	s.close()
 }
 
-var audienceNames = map[string]string{store.AudienceExcept: "Semua kontak kecuali…", store.AudienceOnly: "Cuma orang tertentu…"}
+var audienceNames = map[string]string{store.AudienceExcept: "Semua kontak kecuali…", store.AudienceOnly: "Hanya kontak tertentu…"}
 
 // flip membalik satu setelan, kecuali kalau gagal disimpan.
 func (m *model) flip(on *bool, save func(bool) error) {
@@ -145,7 +145,7 @@ func (m *model) sheetPeople(s *sheet) {
 		})
 	}
 	if n == 0 {
-		s.note("Tidak ada yang cocok", faint)
+		s.note("Tidak ada hasil yang cocok", faint)
 	}
 	s.close()
 }

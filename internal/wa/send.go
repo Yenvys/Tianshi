@@ -13,7 +13,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // Send mengirim teks lewat koneksi yang sedang jalan dan mengembalikan ID pesannya.
@@ -219,7 +219,7 @@ func (c *Client) Names(ctx context.Context) (map[string]string, error) {
 			names[key] = "~" + info.PushName
 		}
 	}
-	names[c.canon(c.wm.Store.GetJID())] = "Gw"
+	names[c.canon(c.wm.Store.GetJID())] = "Anda"
 	return names, nil
 }
 

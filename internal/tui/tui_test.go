@@ -12,7 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 const budi, ani, grup, gw = "62811@s.whatsapp.net", "62822@s.whatsapp.net", "1@g.us", "62800@s.whatsapp.net"
@@ -68,7 +68,7 @@ func start(t *testing.T, w, h int) *fake {
 	f := &fake{t: t, audience: store.Audience{Mode: store.AudienceAll}}
 	f.model, err = newModel(Backend{
 		DB:    db,
-		Names: func() (map[string]string, error) { return map[string]string{budi: "Budi", ani: "~Ani", gw: "Gw"}, nil },
+		Names: func() (map[string]string, error) { return map[string]string{budi: "Budi", ani: "~Ani", gw: "Anda"}, nil },
 		Alias: func(user string) string {
 			if user == "777000" {
 				return ani
@@ -156,7 +156,7 @@ func start(t *testing.T, w, h int) *fake {
 			return f.photo, f.err
 		},
 		SetName:  func(s string) error { f.did = append(f.did, "nama "+s); return f.err },
-		SetInfo:  func(s string) error { f.did = append(f.did, "info "+s); return f.err },
+		SetInfo:  func(s string, d time.Duration) error { f.did = append(f.did, fmt.Sprintf("info %s %s", s, d)); return f.err },
 		SetPhoto: func(s string) error { f.did = append(f.did, "foto "+filepath.Base(s)); return f.err },
 		Leave:    func(chat string) error { f.did = append(f.did, "leave "+chat); return f.err },
 		Forward:  func(chat, id, to string) error { f.did = append(f.did, "forward "+id+" "+to); return nil },
@@ -512,7 +512,7 @@ func TestShiftYangHilang(t *testing.T) {
 	if _, cmd := f.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}); cmd != nil {
 		t.Fatal("Ctrl+Shift+C menutup aplikasi")
 	}
-	f.want("petunjuk", true, "Blok teksnya dulu")
+	f.want("petunjuk", true, "Sorot teks dengan mouse")
 	f.shift = func() bool { return false }
 	if _, cmd := f.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}); cmd == nil {
 		t.Fatal("Ctrl+C biasa tidak menutup aplikasi")
@@ -617,7 +617,7 @@ func TestReaksi(t *testing.T) {
 	f.wantDid("react B245 👍")
 	f.want("jumlahnya digabung", true, "👍 2")
 	f.menu("pesan ke-245", "Info pesan")
-	f.want("siapa saja", true, "👍 Budi", "👍 Gw")
+	f.want("siapa saja", true, "👍 Budi", "👍 Anda")
 	f.keys("esc")
 	f.menu("pesan ke-245", "React", "Cabut reaksi")
 	f.wantDid("react B245 ")
@@ -646,7 +646,7 @@ func TestHapus(t *testing.T) {
 	f.want("pesan orang lain", false, "semua orang")
 	f.keys("enter") // yang tersorot Batal, jadi Enter dua kali tidak menghapus apa pun
 	f.wantDid()
-	f.menu("pesan ke-245", "Hapus", "Hapus untuk gw saja")
+	f.menu("pesan ke-245", "Hapus", "Hapus untuk saya")
 	f.want("hilang dari layar", false, "pesan ke-245")
 	f.menu("punya gw", "Hapus", "Hapus untuk semua orang")
 	f.wantDid("delete B245 false", "delete M1 true")

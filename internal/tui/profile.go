@@ -4,17 +4,19 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
-	"whatsli/internal/book"
-	"whatsli/internal/media"
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/book"
+	"github.com/Yenvys/tianshi/internal/media"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
-// Batas dari WhatsApp.
-const maxName, maxInfo = 25, 139
+// Batas dari WhatsApp. Info/About baru mendukung durasi sementara (maks. 50 karakter).
+const maxName, maxInfo = 25, 50
 
 type (
 	selfMsg struct {
@@ -65,9 +67,9 @@ func (m *model) peek() tea.Cmd {
 // profile mengembalikan nama dan info profil sendiri yang siap ditampilkan.
 func (m *model) profile() (name, info string) {
 	if m.self == nil {
-		return "memuat…", "memuat…"
+		return "Memuat…", "Memuat…"
 	}
-	return cmp.Or(oneLine(book.Clean(m.self.Name)), "belum ada nama"), cmp.Or(oneLine(book.Clean(m.self.Text)), "info kosong")
+	return cmp.Or(oneLine(book.Clean(m.self.Name)), "Tanpa nama"), cmp.Or(oneLine(book.Clean(m.self.Text)), "Belum ada info")
 }
 
 func (m *model) sheetProfile(s *sheet) {
@@ -85,9 +87,14 @@ func (m *model) sheetProfile(s *sheet) {
 			return m.askProfile(what, old(), limit, save)
 		}
 	}
-	s.open("Profil", "kelihatan ke semua orang")
+	s.open("Profil", "Terlihat oleh semua orang")
 	s.field(m.glyph("\uf007", "»"), "Nama", name, ask("Nama", maxName, func() string { return m.self.Name }, m.SetName))
-	s.field(m.glyph("\uf05a", "»"), "Info", info, ask("Info", maxInfo, func() string { return m.self.Text }, m.SetInfo))
+	s.field(m.glyph("\uf05a", "»"), "Info", info, func() tea.Cmd {
+		if m.self == nil {
+			return m.loadSelf()
+		}
+		return m.askInfo(m.self.Text)
+	})
 	s.field(m.glyph("\uf095", "#"), "Nomor", "+"+number, nil)
 	s.close()
 	s.open("Foto", "")
@@ -115,9 +122,9 @@ func (m *model) photoPicked(r photoPickedMsg) {
 	switch m.fail(r.err); {
 	case r.path == "" || r.err != nil:
 	case media.Kind(r.path) != "image":
-		m.notice = "Itu bukan foto"
+		m.notice = "Format file bukan gambar"
 	default:
-		m.confirm(m.sy(1), "Pasang "+book.Clean(filepath.Base(r.path)), "Foto profil diganti", func() error { return m.SetPhoto(r.path) })
+		m.confirm(m.sy(1), "Pasang "+book.Clean(filepath.Base(r.path)), "Foto profil diperbarui", func() error { return m.SetPhoto(r.path) })
 	}
 }
 
@@ -128,16 +135,91 @@ func (m *model) askProfile(what, old string, limit int, save func(string) error)
 		case s == old:
 			m.closePrompt()
 		case n > limit:
-			m.notice = fmt.Sprintf("Terlalu panjang, maksimal %d karakter", limit)
+			m.notice = fmt.Sprintf("Melebihi batas maksimal %d karakter", limit)
 		case s == "" && what == "Nama":
-			m.notice = "Namanya tidak boleh kosong"
+			m.notice = "Nama tidak boleh kosong"
 		default:
-			label := "Kosongkan info"
-			if s != "" {
-				label = "Ganti " + map[string]string{"Nama": "nama", "Info": "info"}[what] + " jadi " + s
-			}
-			m.confirm(m.sy(1), label, what+" diganti", func() error { return save(s) })
+			label := "Ubah nama menjadi " + s
+			m.confirm(m.sy(1), label, what+" diperbarui", func() error { return save(s) })
 		}
 		return nil
 	})
+}
+
+var infoDurations = []struct {
+	label string
+	dur   time.Duration
+}{
+	{"1 jam", time.Hour},
+	{"8 jam", 8 * time.Hour},
+	{"1 hari", 24 * time.Hour},
+	{"2 hari", 48 * time.Hour},
+	{"1 minggu", 7 * 24 * time.Hour},
+}
+
+// askInfo membuka isian bio/about lalu meminta durasi sesuai format About baru WhatsApp.
+func (m *model) askInfo(old string) tea.Cmd {
+	return m.prompt("Info baru:", old, func(s string) tea.Cmd {
+		switch {
+		case s == old:
+			m.closePrompt()
+		case len([]rune(s)) > maxInfo:
+			m.notice = fmt.Sprintf("Melebihi batas maksimal %d karakter", maxInfo)
+		case s == "":
+			m.confirm(m.sy(1), "Kosongkan info", "Info diperbarui", func() error { return m.SetInfo("", 0) })
+		default:
+			var items []item
+			for _, opt := range infoDurations {
+				d := opt.dur
+				items = append(items, item{"Simpan · " + opt.label, func() tea.Cmd {
+					m.closePrompt()
+					return func() tea.Msg { return doneMsg{err: m.SetInfo(s, d), note: "Info diperbarui"} }
+				}})
+			}
+			items = append(items, item{"Simpan · Kustom…", func() tea.Cmd {
+				return m.prompt("Durasi (mis. 30m, 6 jam, 3 hari):", "", func(raw string) tea.Cmd {
+					d, ok := parseInfoDur(raw)
+					if !ok {
+						m.notice = "Contoh: 30m, 6 jam, 3 hari, atau 1 minggu (maks. 30 hari)"
+						return nil
+					}
+					m.closePrompt()
+					return func() tea.Msg { return doneMsg{err: m.SetInfo(s, d), note: "Info diperbarui"} }
+				})
+			}})
+			m.show(m.paneX()+2, m.sy(1), 2, append(items, item{label: "Batal"})...) // default: 1 hari
+		}
+		return nil
+	})
+}
+
+func parseInfoDur(raw string) (time.Duration, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return 0, false
+	}
+	unit := time.Hour
+	switch {
+	case strings.HasSuffix(s, "minggu"):
+		s, unit = strings.TrimSuffix(s, "minggu"), 7*24*time.Hour
+	case strings.HasSuffix(s, "hari"):
+		s, unit = strings.TrimSuffix(s, "hari"), 24*time.Hour
+	case strings.HasSuffix(s, "jam"):
+		s, unit = strings.TrimSuffix(s, "jam"), time.Hour
+	case strings.HasSuffix(s, "menit"):
+		s, unit = strings.TrimSuffix(s, "menit"), time.Minute
+	case strings.HasSuffix(s, "mnt"):
+		s, unit = strings.TrimSuffix(s, "mnt"), time.Minute
+	case strings.HasSuffix(s, "m"):
+		s, unit = strings.TrimSuffix(s, "m"), time.Minute
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 1 {
+		return 0, false
+	}
+	d := time.Duration(n) * unit
+	if d > 30*24*time.Hour {
+		return 0, false
+	}
+	return d, true
 }

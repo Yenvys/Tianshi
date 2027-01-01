@@ -15,11 +15,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"whatsli/internal/app"
-	"whatsli/internal/ipc"
-	"whatsli/internal/store"
-	"whatsli/internal/tui"
-	"whatsli/internal/wa"
+	"github.com/Yenvys/tianshi/internal/app"
+	"github.com/Yenvys/tianshi/internal/ipc"
+	"github.com/Yenvys/tianshi/internal/store"
+	"github.com/Yenvys/tianshi/internal/tui"
+	"github.com/Yenvys/tianshi/internal/wa"
 )
 
 // pickCmd dijalankan TUI sebagai proses terpisah, lihat app.PickFile.
@@ -129,7 +129,7 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 				Leave:        func(chat string) error { return c.LeaveGroup(ctx, chat) },
 				Avatar:       c.Avatar,
 				SetName:      func(name string) error { return c.SetProfileName(ctx, name) },
-				SetInfo:      func(text string) error { return c.SetProfileInfo(ctx, text) },
+				SetInfo:      func(text string, d time.Duration) error { return c.SetProfileInfo(ctx, text, d) },
 				SetPhoto:     func(path string) error { return c.SetProfilePhoto(ctx, path) },
 				Logout: func() error {
 					if err := c.Logout(ctx); err != nil {

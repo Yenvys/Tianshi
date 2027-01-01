@@ -12,8 +12,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/book"
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/book"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 func isCard(kind string) bool {

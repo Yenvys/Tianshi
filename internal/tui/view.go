@@ -13,8 +13,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/book"
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/book"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // Warna palet navy-purple sesuai rancangan Tianshi. Latar dan warna teks biasa dipasang ke terminalnya sendiri, lihat View.
@@ -370,7 +370,7 @@ func (m *model) quoted(x store.Message) (who, text string) {
 func (m *model) title() string {
 	name := m.book.Name(m.chat)
 	if m.about != nil && m.about.page != "" {
-		name = map[string]string{rowProfil: "Profil", rowPrivasi: "Privasi", rowPilih: "Pilih orang"}[m.about.page]
+		name = map[string]string{rowProfil: "Profil", rowPrivasi: "Privasi", rowPilih: "Pilih kontak"}[m.about.page]
 	}
 	sub := ""
 	if m.about == nil && !m.isStory() && m.paneW() >= 44 {

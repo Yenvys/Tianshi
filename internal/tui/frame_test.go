@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 func TestBingkai(t *testing.T) {
@@ -51,7 +51,7 @@ func TestMenuKiri(t *testing.T) {
 	f.want("grup", true, "Keluarga")
 	f.want("grup", false, "Budi", "~Ani ")
 	f.click("Kontak", tea.MouseLeft)
-	f.want("kontak tersimpan saja", true, "Budi", "+62811", "Gw")
+	f.want("kontak tersimpan saja", true, "Budi", "+62811", "Anda")
 	f.want("kontak tersimpan saja", false, "Keluarga", "Ani")
 	f.click("+62811", tea.MouseLeft) // baris kedua dari satu orang tetap orang itu
 	if f.chat != budi {
@@ -63,7 +63,7 @@ func TestMenuKiri(t *testing.T) {
 	f.want("Tab pindah halaman", true, "Keluarga")
 	f.want("Tab pindah halaman", false, "+62811")
 	f.do(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-	f.want("Shift+Tab mundur", true, "Status gw")
+	f.want("Shift+Tab mundur", true, "Status saya")
 }
 
 func TestMenuIkon(t *testing.T) { // layar sedang: menunya tinggal ikon
@@ -75,7 +75,7 @@ func TestMenuIkon(t *testing.T) { // layar sedang: menunya tinggal ikon
 	f = start(t, 60, 20)
 	f.click("Arsip", tea.MouseLeft)
 	f.click("halo dari arsip", tea.MouseLeft)
-	f.want("layar sempit: chat menutupi daftar", true, "~Ani", "ketik pesan")
+	f.want("layar sempit: chat menutupi daftar", true, "~Ani", "Ketik pesan")
 	f.want("layar sempit: chat menutupi daftar", false, pages[2].icon)
 }
 
@@ -84,8 +84,8 @@ func TestIsiDaftar(t *testing.T) {
 	f.want("belum dibaca", true, "pesan ke-249", pill(250))
 	f.DB.Save(store.Message{Chat: budi, Sender: gw, ID: "K", FromMe: true, TS: time.Now().Unix(), Kind: "image", Text: "liat\nini"})
 	f.do(reloadMsg{})
-	f.want("pesan terakhir", true, "~Ani: rapat jam 8", "Gw: [foto] liat ini")
-	f.click("Gw: [foto]", tea.MouseLeft)
+	f.want("pesan terakhir", true, "~Ani: rapat jam 8", "Anda: [foto] liat ini")
+	f.click("Anda: [foto]", tea.MouseLeft)
 	if f.chat != budi {
 		t.Fatalf("yang terbuka %q", f.chat)
 	}
@@ -97,7 +97,7 @@ func TestSetelan(t *testing.T) {
 	f.click("Setelan", tea.MouseLeft)
 	f.want("profil di daftar dan langsung terbuka di kanan", true, "Alfa", "sibuk", "Privasi", "Nomor", "+62800")
 	f.click("Privasi", tea.MouseLeft)
-	f.want("privasi", true, "Centang biru", "Lihat status diam-diam", "Yang bisa melihat status gw")
+	f.want("privasi", true, "Centang biru", "Lihat status diam-diam", "Pemirsa status saya")
 	f.err = errors.New("disk penuh")
 	f.click("Centang biru", tea.MouseLeft)
 	f.want("gagal disimpan", true, "disk penuh")
@@ -189,14 +189,14 @@ func TestKeluarLogout(t *testing.T) {
 	outErr = errors.New("offline")
 	f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	f.click("Logout (ganti sesi)", tea.MouseLeft)
-	f.want("konfirmasi logout", true, "Ya, logout & hapus sesi", "Batal")
+	f.want("konfirmasi logout", true, "Ya, keluar & hapus sesi", "Batal")
 	_, cmd := f.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if calls != 0 || f.popup != nil {
 		t.Fatalf("Enter harusnya memilih Batal (calls=%d)", calls)
 	}
 	f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	f.click("Logout (ganti sesi)", tea.MouseLeft)
-	px, py := f.at("Ya, logout & hapus sesi")
+	px, py := f.at("Ya, keluar & hapus sesi")
 	_, cmd = f.Update(tea.MouseClickMsg{X: px, Y: py, Button: tea.MouseLeft})
 	if cmd == nil {
 		t.Fatal("logout tidak mengembalikan perintah")
@@ -210,7 +210,7 @@ func TestKeluarLogout(t *testing.T) {
 	outErr = nil
 	f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	f.click("Logout (ganti sesi)", tea.MouseLeft)
-	px, py = f.at("Ya, logout & hapus sesi")
+	px, py = f.at("Ya, keluar & hapus sesi")
 	_, cmd = f.Update(tea.MouseClickMsg{X: px, Y: py, Button: tea.MouseLeft})
 	_, q := f.Update(cmd())
 	if !quits(q) || calls != 2 {

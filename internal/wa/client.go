@@ -19,12 +19,12 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 var (
-	ErrNotLoggedIn = errors.New("belum login, jalankan `wa login` dulu")
-	ErrLoggedOut   = errors.New("perangkat ini sudah dicabut dari HP, jalankan `wa login` lagi")
+	ErrNotLoggedIn = errors.New("belum login, jalankan `tianshi login` dulu")
+	ErrLoggedOut   = errors.New("perangkat ini sudah dicabut dari HP, jalankan `tianshi login` lagi")
 )
 
 type Client struct {
@@ -82,7 +82,7 @@ func Open(ctx context.Context, dir string, out io.Writer, debug bool) (*Client, 
 }
 
 func (c *Client) use(device *wmstore.Device) {
-	wmstore.DeviceProps.Os = proto.String("whatsli") // nama di daftar perangkat tertaut
+	wmstore.DeviceProps.Os = proto.String("Tianshi") // nama di daftar perangkat tertaut
 	c.wm = whatsmeow.NewClient(device, c.log)
 	// Server baru diberi tahu setelah handler selesai menyimpan. Hasil dekripsi ikut disimpan,
 	// karena pesan yang dikirim ulang tidak bisa didekripsi dua kali.
@@ -126,7 +126,7 @@ func (c *Client) Login(ctx context.Context, phone string, onQR, onCode func(stri
 	var rejected error
 	c.wm.PrePairCallback = func(jid types.JID, _, _ string) bool {
 		if owner != "" && owner != jid.User {
-			rejected = fmt.Errorf("riwayat di komputer ini milik %s, jalankan `wa logout` dulu untuk menghapusnya", owner)
+			rejected = fmt.Errorf("riwayat di komputer ini milik %s, jalankan `tianshi logout` dulu untuk menghapusnya", owner)
 		}
 		return rejected == nil
 	}
@@ -143,7 +143,7 @@ func (c *Client) Login(ctx context.Context, phone string, onQR, onCode func(stri
 		case item == whatsmeow.QRChannelSuccess:
 			return c.wm.Store.ID.User, nil
 		case item == whatsmeow.QRChannelTimeout:
-			last = errors.New("waktu habis, coba `wa login` lagi")
+			last = errors.New("waktu habis, coba `tianshi login` lagi")
 		case item == whatsmeow.QRChannelClientOutdated:
 			last = errOutdated
 		case item.Event != whatsmeow.QRChannelEventCode:
@@ -234,7 +234,7 @@ func (c *Client) Sync(ctx context.Context, follow bool, quiet time.Duration) err
 				continue
 			}
 			if c.historyErr.Load() {
-				return errors.New("riwayat belum lengkap, jalankan `wa sync` lagi")
+				return errors.New("riwayat belum lengkap, jalankan `tianshi sync` lagi")
 			}
 			if id, _, err := c.DB.NextPending(); err != nil || id == "" {
 				return err

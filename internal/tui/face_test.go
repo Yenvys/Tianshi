@@ -17,7 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 func jpegFile(t *testing.T, c color.NRGBA) string {
@@ -127,9 +127,9 @@ func TestSetelanProfil(t *testing.T) {
 	f.keys("enter") // yang tersorot Batal
 	f.wantDid()
 	f.keys("enter")
-	f.click("Ganti nama jadi Alfabet", tea.MouseLeft)
+	f.click("Ubah nama menjadi Alfabet", tea.MouseLeft)
 	f.wantDid("nama Alfabet")
-	f.want("kabar", true, "Nama diganti")
+	f.want("kabar", true, "Nama diperbarui")
 	if f.asking() {
 		t.Fatal("isiannya tidak ditutup")
 	}
@@ -143,12 +143,21 @@ func TestSetelanProfil(t *testing.T) {
 	f.tap("sibuk") // barisnya dua, isinya juga bisa diklik
 	f.query.SetValue("libur")
 	f.keys("enter")
-	f.click("Ganti info jadi libur", tea.MouseLeft)
-	f.wantDid("info libur")
+	f.want("pilihan durasi info", true, "Simpan · 1 jam", "Simpan · 8 jam", "Simpan · 1 hari", "Simpan · 2 hari", "Simpan · 1 minggu", "Simpan · Kustom…", "Batal")
+	f.click("Simpan · 1 hari", tea.MouseLeft)
+	f.wantDid("info libur 24h0m0s")
+
+	f.tap("Info")
+	f.query.SetValue("istirahat")
+	f.keys("enter")
+	f.click("Simpan · Kustom…", tea.MouseLeft)
+	f.query.SetValue("3 hari")
+	f.keys("enter")
+	f.wantDid("info istirahat 72h0m0s")
 
 	f.pick = newFile(t, "surat.pdf")
 	f.tap("Ganti foto")
-	f.want("bukan foto", true, "bukan foto")
+	f.want("bukan foto", true, "bukan gambar")
 	f.pick = newFile(t, "muka.jpg")
 	f.tap("Ganti foto")
 	f.wantDid()

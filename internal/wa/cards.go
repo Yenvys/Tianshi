@@ -17,7 +17,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // card membaca pesan yang isinya bukan teks atau file. Baris pertama teksnya adalah judul, dan tiap keterangan
@@ -153,7 +153,7 @@ func (c *Client) sendCard(ctx context.Context, chat, replyTo string, msg *waE2E.
 		return err
 	}
 	if to == types.StatusBroadcastJID {
-		return errors.New("status cuma bisa teks, foto, atau video")
+		return errors.New("status hanya mendukung teks, foto, atau video")
 	}
 	set(info)
 	_, err = c.post(ctx, to, chat, msg)

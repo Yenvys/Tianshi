@@ -9,7 +9,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // About mengambil detail grup dan anggotanya, atau info di profil orangnya.
@@ -37,6 +37,11 @@ func (c *Client) About(ctx context.Context, chat string) (a store.About, err err
 	}
 	if c.canon(to) == c.canon(c.wm.Store.GetJID()) {
 		a.Name = c.wm.Store.PushName
+		// GetUserInfo sering mengembalikan spasi/karakter kosong dari node <status> lama,
+		// jadi pakai Info ephemeral yang terakhir dipasang dari whatsli selama belum kedaluwarsa.
+		if cached, err := c.DB.SelfInfo(); err == nil && cached != "" {
+			a.Text = cached
+		}
 	}
 	return a, nil
 }
@@ -129,7 +134,7 @@ func memberError(code int) error {
 		403: "setelan privasinya tidak mengizinkan ditambahkan, kirim undangan dari HP",
 		404: "nomornya tidak terdaftar di WhatsApp",
 		408: "orangnya baru saja keluar dari grup, coba lagi nanti",
-		409: "orangnya sudah jadi anggota",
+		409: "pengguna sudah menjadi anggota",
 		419: "grupnya penuh",
 	}[code]; why != "" {
 		return errors.New(why)

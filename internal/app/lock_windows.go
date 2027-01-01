@@ -14,19 +14,19 @@ var ErrLocked = errors.New("koneksi sedang dipakai")
 
 const errSharingViolation = syscall.Errno(32)
 
-// Dir mengembalikan %LOCALAPPDATA%\whatsli dan membuatnya kalau belum ada.
+// Dir mengembalikan %LOCALAPPDATA%\tianshi dan membuatnya kalau belum ada.
 func Dir() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "whatsli")
+	dir := filepath.Join(base, "tianshi")
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
 // Lock menjamin cuma satu proses yang terhubung. Windows melepas kuncinya sendiri kalau proses mati.
 func Lock(dir, who string) (release func(), err error) {
-	path := filepath.Join(dir, "wa.lock")
+	path := filepath.Join(dir, "tianshi.lock")
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func Lock(dir, who string) (release func(), err error) {
 func Wipe(dir string) error {
 	var errs []error
 	// session.db dulu: kalau berhenti di tengah, yang tersisa bukan kunci login.
-	for _, pattern := range []string{"session.db*", "messages.db*", "history-*.tmp", "wa.log", "media", "avatars"} {
+	for _, pattern := range []string{"session.db*", "messages.db*", "history-*.tmp", "tianshi.log", "wa.log", "media", "avatars"} {
 		files, _ := filepath.Glob(filepath.Join(dir, pattern))
 		for _, f := range files {
 			errs = append(errs, os.RemoveAll(f))

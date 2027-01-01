@@ -20,9 +20,9 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/book"
-	"whatsli/internal/media"
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/book"
+	"github.com/Yenvys/tianshi/internal/media"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 const (
@@ -107,7 +107,7 @@ type Backend struct {
 
 	Avatar   func(ctx context.Context, jid string, full bool) (path string, err error) // foto profil, kosong kalau tidak ada
 	SetName  func(name string) error
-	SetInfo  func(text string) error
+	SetInfo  func(text string, d time.Duration) error
 	SetPhoto func(path string) error // kosong berarti dihapus
 	Logout   func() error            // cabut perangkat; file lokal dihapus setelah TUI tertutup
 }
@@ -299,7 +299,7 @@ func (m *model) count() {
 
 func newInput() textarea.Model {
 	in := textarea.New()
-	in.Prompt, in.Placeholder, in.ShowLineNumbers = "", "ketik pesan...", false
+	in.Prompt, in.Placeholder, in.ShowLineNumbers = "", "Ketik pesan...", false
 	in.MaxHeight = 0 // selain tinggi, ini juga membatasi jumlah baris dan memotong teks yang ditempel
 	// VS Code sering diatur mengirim Shift+Enter sebagai ESC Enter, yang terbaca sebagai Alt+Enter.
 	in.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+j"))
@@ -573,7 +573,7 @@ func (m *model) buildRows() {
 		name, info := m.profile()
 		m.rows = []row{{id: rowProfil, face: m.Me, name: name, text: info}, {id: rowPrivasi, name: "Privasi", text: "centang biru dan status"}}
 	case rowStatus:
-		own := row{id: store.Story + m.Me, face: m.Me, name: "Status gw", text: "tulis atau lihat status sendiri"}
+		own := row{id: store.Story + m.Me, face: m.Me, name: "Status saya", text: "Tulis atau lihat status Anda"}
 		var fresh, seen []row
 		for _, c := range m.stories {
 			if c.JID == own.id {
@@ -589,9 +589,9 @@ func (m *model) buildRows() {
 			r.text = fmt.Sprintf("%d status, %d baru", c.Count, c.Unread)
 			fresh = append(fresh, r)
 		}
-		mode := "gw melihat diam-diam"
+		mode := "Mode lihat diam-diam"
 		if m.Seen {
-			mode = "orang tahu gw melihat"
+			mode = "Tanda lihat aktif"
 		}
 		m.rows = append(slices.Concat([]row{own}, fresh, seen), row{id: rowPrivasi, name: "Privasi status", text: mode})
 	}
@@ -898,7 +898,7 @@ func (m *model) selected() (store.Message, bool) {
 
 // --- menulis
 
-const readOnly = "status orang cuma bisa dilihat"
+const readOnly = "Status kontak hanya dapat dilihat"
 
 func (m *model) startWriting() {
 	if m.chat == "" {
@@ -986,7 +986,7 @@ func (m *model) submit() tea.Cmd {
 		return nil
 	}
 	if m.isStory() { // yang melihat jauh lebih banyak daripada satu chat, jadi tanya dulu
-		m.ask(item{"Pasang, kelihatan ke kontak", func() tea.Cmd { return m.post(text, nil) }}, item{label: "Batal"})
+		m.ask(item{"Publikasikan ke kontak", func() tea.Cmd { return m.post(text, nil) }}, item{label: "Batal"})
 		return nil
 	}
 	return m.post(text, nil)
@@ -1156,7 +1156,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		case m.focus == onInput && m.input.HasSelection():
 			return m.input.CopySelection()
 		case s == "ctrl+shift+c" || m.shift():
-			m.notice = "Blok teksnya dulu pakai mouse, atau klik kanan pesannya lalu Salin"
+			m.notice = "Sorot teks dengan mouse, atau klik kanan pesan lalu pilih Salin"
 			return nil
 		}
 		return m.quit(leaving)
@@ -1329,7 +1329,7 @@ func (m *model) pageKey(s string) {
 func (m *model) quit(sure bool) tea.Cmd {
 	if n := len(m.outbox); n > 0 && !sure {
 		m.leaving = true
-		m.notice = fmt.Sprintf("%d pesan belum terkirim dan akan hilang. Tekan sekali lagi untuk tetap keluar", n)
+		m.notice = fmt.Sprintf("%d pesan belum terkirim akan hilang. Tekan sekali lagi untuk keluar", n)
 		return nil
 	}
 	return tea.Quit
@@ -1384,7 +1384,7 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 		m.copyText(text)
 		return nil
 	}}
-	forMe := item{"Hapus untuk gw saja", act(func() error { return m.Delete(chat, id, false) })}
+	forMe := item{"Hapus untuk saya", act(func() error { return m.Delete(chat, id, false) })}
 	cancel := item{label: "Batal"}
 	switch {
 	case msg.Revoked:
@@ -1481,7 +1481,7 @@ func (m *model) actions(x, y int, msg store.Message) []item {
 	case msg.FromMe && age < revokeWindow:
 		remove = slices.Insert(remove, 0, forAll)
 	case !msg.FromMe && m.groupAdmin[chat]:
-		adminForAll := item{"Hapus untuk semua orang (admin)", act(func() error { return m.Delete(chat, id, true) })}
+		adminForAll := item{"Hapus untuk semua (admin)", act(func() error { return m.Delete(chat, id, true) })}
 		remove = slices.Insert(remove, 0, adminForAll)
 	}
 	return append(out, item{"Hapus", sub(len(remove)-1, remove...)}) // yang tersorot Batal

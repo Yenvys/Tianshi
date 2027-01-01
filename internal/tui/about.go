@@ -9,8 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"whatsli/internal/book"
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/book"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // about adalah halaman yang menutupi isi chat: detail chat itu sendiri, atau satu halaman setelan.
@@ -141,7 +141,7 @@ func (m *model) sheetChat(s *sheet) {
 		s.center(faint.Render(strings.Join(info, "  •  ")))
 		s.open("Deskripsi", "")
 		if strings.TrimSpace(book.Clean(a.Text)) == "" {
-			s.note("kosong", faint)
+			s.note("Tidak ada deskripsi", faint)
 		} else {
 			s.note(a.Text, lipgloss.NewStyle())
 		}
@@ -152,7 +152,7 @@ func (m *model) sheetChat(s *sheet) {
 		}
 		s.open("Info", "")
 		if strings.TrimSpace(book.Clean(a.Text)) == "" {
-			s.note("kosong atau disembunyikan", faint)
+			s.note("Tidak tersedia atau disembunyikan", faint)
 		} else {
 			s.note(a.Text, lipgloss.NewStyle())
 		}
@@ -170,7 +170,7 @@ func (m *model) sheetChat(s *sheet) {
 		}
 		s.open("Kelola", "")
 		if a.CanRename {
-			s.button(m.glyph("\uf040", "»"), "Ganti nama", accent2, m.askName)
+			s.button(m.glyph("\uf040", "»"), "Ubah nama", accent2, m.askName)
 		}
 		if a.CanAdd {
 			s.button(m.glyph("\uf234", "+"), "Tambah anggota", accent2, m.askMember)
@@ -233,7 +233,7 @@ func (m *model) askName() tea.Cmd {
 	chat := m.chat
 	return m.prompt("Nama baru:", m.book.Name(chat), func(name string) tea.Cmd {
 		if name != "" && name != m.book.Name(chat) {
-			m.confirm(m.sy(1), "Ganti jadi "+name, "Nama grup diganti", func() error { return m.Rename(chat, name) })
+			m.confirm(m.sy(1), "Ubah menjadi "+name, "Nama grup diperbarui", func() error { return m.Rename(chat, name) })
 		}
 		return nil
 	})
@@ -247,9 +247,9 @@ func (m *model) askMember() tea.Cmd {
 		case err != nil:
 			m.fail(err)
 		case strings.HasSuffix(who, "@g.us"):
-			m.notice = "Itu grup, bukan orang"
+			m.notice = "Tujuan merupakan grup, bukan kontak"
 		case slices.ContainsFunc(m.about.Members, func(x store.Member) bool { return x.JID == who }):
-			m.notice = m.book.Name(who) + " sudah jadi anggota"
+			m.notice = m.book.Name(who) + " sudah menjadi anggota"
 		default:
 			m.confirm(m.sy(1), "Tambah "+m.person(who), m.book.Name(who)+" ditambahkan", func() error { return m.SetMember(chat, who, true) })
 		}

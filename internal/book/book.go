@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // Book menerjemahkan JID ke nama, dan nama yang diketik user ke JID.
@@ -173,7 +173,7 @@ func (b Book) Paint(m store.Message, paint func(string) string) string {
 // Sender adalah nama pengirim pesan.
 func (b Book) Sender(m store.Message) string {
 	if m.FromMe {
-		return "Gw"
+		return "Anda"
 	}
 	return b.Name(m.Sender)
 }

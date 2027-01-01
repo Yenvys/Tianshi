@@ -13,7 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // section adalah satu pilihan di menu kiri.
@@ -630,7 +630,7 @@ func (m *model) preview(c store.Chat) string {
 	}
 	s := m.brief(x)
 	if x.FromMe {
-		return "Gw: " + s
+		return "Anda: " + s
 	}
 	if strings.HasSuffix(c.JID, "@g.us") {
 		who, _, _ := strings.Cut(m.book.Sender(x), " ")
@@ -673,7 +673,7 @@ func (m *model) goTo(id string, leaving bool) tea.Cmd {
 			item{"Tutup aplikasi", func() tea.Cmd { return m.quit(leaving) }},
 			item{"Logout (ganti sesi)", func() tea.Cmd {
 				m.show(x, y, 1,
-					item{"Ya, logout & hapus sesi", m.doLogout},
+					item{"Ya, keluar & hapus sesi", m.doLogout},
 					item{label: "Batal"},
 				)
 				return nil

@@ -68,7 +68,7 @@ func (n *Notifier) loop() {
 			d.wnd, _, _ = createWindowEx.Call(0, uintptr(unsafe.Pointer(class)), 0, 0, 0, 0, 0, 0, messageOnly, 0, 0, 0)
 			d.size, d.id, d.flags = uint32(unsafe.Sizeof(d)), 1, withIcon|withTip
 			d.icon, _, _ = loadIcon.Call(0, 32516) // IDI_INFORMATION
-			put(d.tip[:], "whatsli")
+			put(d.tip[:], "Tianshi")
 			shellNotifyIcon.Call(add, uintptr(unsafe.Pointer(&d)))
 		}
 		d.flags = withInfo

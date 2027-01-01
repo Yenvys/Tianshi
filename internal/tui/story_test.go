@@ -12,7 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // withStories menambah dua status Budi dan satu status Ani.
@@ -41,7 +41,7 @@ func TestLihatStatus(t *testing.T) {
 	f.want("daftar chat", true, "(3)", "Keluarga")
 	f.want("status tidak bocor", false, "liburan", "Status Budi")
 	f.click("Status", tea.MouseLeft)
-	f.want("halaman status", true, "Status gw", "Budi", "2 status, 2 baru", pill(2), "~Ani", pill(1))
+	f.want("halaman status", true, "Status saya", "Budi", "2 status, 2 baru", pill(2), "~Ani", pill(1))
 	f.want("halaman status", false, "Keluarga")
 	if len(f.read) != 0 {
 		t.Fatal("dianggap dilihat cuma karena membuka daftarnya")
@@ -161,16 +161,16 @@ func TestLihatStatusDiamDiam(t *testing.T) {
 }
 
 func TestSiapaYangBisaMelihatStatus(t *testing.T) {
-	names := map[string]string{budi: "Budi", ani: "Ani", gw: "Gw", "62833@s.whatsapp.net": "~Orang Lain"}
+	names := map[string]string{budi: "Budi", ani: "Ani", gw: "Anda", "62833@s.whatsapp.net": "~Orang Lain"}
 	f := start(t, 120, 45)
 	f.Names = func() (map[string]string, error) { return maps.Clone(names), nil }
 	f.audience = store.Audience{Mode: store.AudienceExcept, List: []string{ani}}
 	f.do(reloadMsg{})
 	f.click("Status", tea.MouseLeft)
 	f.click("Privasi status", tea.MouseLeft)
-	f.want("yang sekarang", true, "● Semua kontak kecuali", "1 orang", "○ Cuma orang tertentu")
+	f.want("yang sekarang", true, "● Semua kontak kecuali", "1 orang", "○ Hanya kontak tertentu")
 
-	f.tap("Cuma orang tertentu")
+	f.tap("Hanya kontak tertentu")
 	f.want("kontak tersimpan saja, tanpa diri sendiri", true, "0 dipilih", "○ Ani", "○ Budi")
 	f.want("kontak tersimpan saja, tanpa diri sendiri", false, "○ Gw", "Orang Lain")
 	f.tap("Simpan")
@@ -189,14 +189,14 @@ func TestSiapaYangBisaMelihatStatus(t *testing.T) {
 	f.err = nil
 	f.tap("Simpan")
 	f.wantDid(fmt.Sprint("audience ", f.audience), fmt.Sprint("audience ", store.Audience{Mode: store.AudienceOnly, List: []string{budi}}))
-	f.want("kembali ke privasi", true, "● Cuma orang tertentu", "1 orang")
+	f.want("kembali ke privasi", true, "● Hanya kontak tertentu", "1 orang")
 
 	// Membuka untuk semua kontak ditanya dulu.
 	f.tap("○ Semua kontak ")
 	f.keys("enter")
 	f.wantDid()
 	f.tap("○ Semua kontak ")
-	f.click("Ya, semua kontak bisa melihat", tea.MouseLeft)
+	f.click("Ya, bagikan ke semua kontak", tea.MouseLeft)
 	f.wantDid(fmt.Sprint("audience ", store.Audience{Mode: store.AudienceAll}))
 	f.want("berubah", true, "● Semua kontak ")
 }
@@ -210,7 +210,7 @@ func TestStatusOrangCumaBisaDilihat(t *testing.T) {
 		t.Fatalf("bisa menulis di status orang: %q", f.sent)
 	}
 	f.keys("esc", "right")
-	f.want("petunjuk", true, "cuma bisa dilihat")
+	f.want("petunjuk", true, "hanya dapat dilihat")
 	f.menu("pantai")
 	f.want("menu", true, "Info pesan", "Salin", "Simpan ke Downloads")
 	f.want("menu", false, "Buka", "Balas", "React", "Teruskan", "Sematkan", "Bintang", "Hapus", "Edit")
@@ -219,7 +219,7 @@ func TestStatusOrangCumaBisaDilihat(t *testing.T) {
 func TestPasangStatus(t *testing.T) {
 	f := withStories(t)
 	f.click("Status", tea.MouseLeft)
-	f.click("Status gw", tea.MouseLeft)
+	f.click("Status saya", tea.MouseLeft)
 	f.keys("i")
 	f.setInput(strings.Repeat("x", maxStory+1))
 	f.keys("enter")
@@ -229,7 +229,7 @@ func TestPasangStatus(t *testing.T) {
 	if len(f.sent) != 0 {
 		t.Fatal("status terpasang tanpa konfirmasi")
 	}
-	f.want("teksnya masih kelihatan saat ditanya", true, "Pasang, kelihatan ke kontak", "> halo semua")
+	f.want("teksnya masih kelihatan saat ditanya", true, "Publikasikan ke kontak", "> halo semua")
 	f.click("Batal", tea.MouseLeft)
 	if len(f.sent) != 0 || f.input.Value() != "halo semua" {
 		t.Fatalf("setelah batal: sent = %q, isi kotak = %q", f.sent, f.input.Value())

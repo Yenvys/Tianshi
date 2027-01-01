@@ -14,7 +14,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 
-	"whatsli/internal/media"
+	"github.com/Yenvys/tianshi/internal/media"
 )
 
 // File adalah satu file di komputer ini yang mau dikirim.
@@ -29,7 +29,7 @@ type File struct {
 // SendFile mengolah, mengunggah, lalu mengirim satu file.
 func (c *Client) SendFile(ctx context.Context, chat, replyTo string, f File) error {
 	if to, err := address(chat); err == nil && to == types.StatusBroadcastJID && (f.Kind == "doc" || f.Kind == "audio") {
-		return errors.New("status cuma bisa foto atau video")
+		return errors.New("status hanya mendukung foto atau video")
 	}
 	to, info, err := c.outgoing(ctx, chat, replyTo)
 	if err != nil {

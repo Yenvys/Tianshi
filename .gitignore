@@ -2,5 +2,7 @@
 # session.db = kunci login WhatsApp
 *.db
 *.db-*
+tianshi.lock
+tianshi.sock
 wa.lock
 wa.sock

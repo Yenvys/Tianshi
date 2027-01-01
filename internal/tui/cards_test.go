@@ -15,7 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 func TestIkonArsipTanpaLatar(t *testing.T) {
@@ -132,7 +132,7 @@ func TestTempelGambarDanChannel(t *testing.T) {
 	f.click("Channel", tea.MouseLeft)
 	f.want("daftar channel", true, "Info Tech", "rilis baru")
 	f.click("Info Tech", tea.MouseLeft)
-	f.want("isi channel", true, "rilis baru", "cuma bisa dibaca")
+	f.want("isi channel", true, "rilis baru", "hanya dapat dibaca")
 	f.want("tanpa tombol kirim file", false, "[+ File]")
 	if synced < 2 {
 		t.Fatalf("sinkronisasi channel cuma %d kali", synced)
@@ -192,8 +192,8 @@ func TestHapusAdminGrup(t *testing.T) {
 	f.detail = store.About{Count: 3, Admin: true}
 	f.click("Keluarga", tea.MouseLeft)
 	f.menu("rapat jam 8", "Hapus")
-	f.want("opsi admin", true, "Hapus untuk semua orang (admin)", "Hapus untuk gw saja", "Batal")
-	f.click("Hapus untuk semua orang (admin)", tea.MouseLeft)
+	f.want("opsi admin", true, "Hapus untuk semua (admin)", "Hapus untuk saya", "Batal")
+	f.click("Hapus untuk semua (admin)", tea.MouseLeft)
 	f.wantDid("delete G1 true")
 }
 

@@ -13,10 +13,10 @@ var (
 )
 
 var root = &cobra.Command{
-	Use:          "wa",
+	Use:          "tianshi",
 	Short:        "Client WhatsApp untuk terminal",
 	Version:      "0.1.0",
-	Long:         "Client WhatsApp untuk terminal. Tanpa perintah, `wa` membuka tampilan layar penuh.",
+	Long:         "Client WhatsApp untuk terminal. Tanpa perintah, `tianshi` membuka tampilan layar penuh.",
 	SilenceUsage: true,
 	RunE:         openTUI,
 }

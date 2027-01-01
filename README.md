@@ -1,48 +1,110 @@
-# whatsli (Tianshi)
+```text
+  ✦
+ ╭┼╮   _____ _                 _     _
+ ╰┼╯  |_   _(_) __ _ _ __  ___| |__ (_)
+  │     | | | |/ _` | '_ \/ __| '_ \| |
+  ✦     | | | | (_| | | | \__ \ | | | |
+        |_| |_|\__,_|_| |_|___/_| |_|_|
+```
 
-Client WhatsApp untuk terminal dalam satu binary Go (`wa`) untuk TUI dan CLI, tanpa browser atau Electron. Fokus utamanya adalah penggunaan RAM dan CPU serendah mungkin saat dibiarkan terbuka seharian.
+# Tianshi
 
-> Implementasi OS saat ini khusus **Windows** (`internal/app/*_windows.go`, `internal/media/*`, `internal/tui/shift_windows.go`).
+Client WhatsApp untuk terminal — TUI layar penuh dan CLI dalam satu executable utama, tanpa browser atau Electron.
 
-## Fitur
+![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)
+![Protocol](https://img.shields.io/badge/Protocol-whatsmeow-25D366?logo=whatsapp&logoColor=white)
+![TUI](https://img.shields.io/badge/TUI-Bubble%20Tea%20v2-6C60AD)
+![License](https://img.shields.io/badge/License-MIT-blue)
 
-### TUI (`wa`)
-- **Tema Tianshi:** palet navy-purple, bingkai tiang, wallpaper statis redup di area chat, kompas ASCII bergerak saat belum membuka chat, dan judul tab `(N) Tianshi` untuk jumlah pesan belum dibaca.
-- **Mode `--lite`:** mematikan foto profil, Sixel, media inline, wallpaper, dan animasi untuk pemakaian RAM dan CPU startup lebih ringan.
-- **Halaman lengkap:** Chat (dengan pencarian inline dan badge belum dibaca), Status (lihat & pasang status 24 jam), Grup (detail, ganti nama, tambah/hapus anggota, keluar, jumlah anggota), Kontak, Channel (baca saja, menyimpan hingga 200 kiriman terbaru per channel), Arsip, serta Setelan (Profil & Privasi).
-- **Format teks WhatsApp:** `*tebal*`, `_miring_`, `~coret~`, `` `kode` ``, ```` ```blok kode``` ````, `> kutipan`, dan daftar bullet/bernomor.
-- **Aksi pesan:** info pesan, balas, salin, edit, reaksi, teruskan, bintang, sematkan (dengan daftar pesan disematkan di atas isi chat), dan hapus (untuk saya saja, untuk semua orang, atau untuk semua orang sebagai admin grup).
-- **Keluar / ganti sesi:** menu `Keluar` di kiri menawarkan **Tutup aplikasi** atau **Logout (ganti sesi)** (cabut perangkat, hapus sesi & riwayat lokal, lalu tawarkan scan QR / kode pairing akun baru). Menjalankan `wa` saat belum login juga langsung menawarkan QR / pairing.
-- **Media & kartu pesan:**
-  - Foto, video, dan stiker inline lewat `ffmpeg` dan Sixel (di terminal pendukung seperti Windows Terminal).
-  - Pesan suara & file audio dengan gelombang suara, durasi, dan pemutaran lewat `ffplay`.
-  - Kartu dokumen (badge tipe file, ukuran, jumlah halaman, simpan ke Downloads).
-  - Polling (buat & pilih opsi), kontak, lokasi, acara, undangan grup, dan paket stiker.
-  - Tempel gambar langsung dari clipboard (`Ctrl+V`).
-- **Notifikasi desktop** Windows dan indikator status pesan (`…`, `✓`, `✓✓` abu/biru, gagal terkirim).
+---
 
-### CLI
-- Perintah terpisah untuk login, sinkronisasi, daftar chat, baca, cari (FTS5), kirim pesan, dan cek status.
-- Output `--json` (satu objek per baris) pada perintah baca (`chats`, `read`, `search`, `status`).
-- `wa send` mendukung baca teks dari stdin (`-`), menolak nama ganda tanpa menebak, dan menolak nama profil buatan pengirim (`~`) demi mencegah salah kirim.
-- Titip kirim lewat IPC Unix socket (`wa.sock`) saat `wa` atau `wa sync --follow` sedang memegang koneksi.
+## Overview
 
-## Prasyarat
+**Tianshi** (`github.com/Yenvys/tianshi`) adalah client WhatsApp multi-device untuk terminal yang menggabungkan antarmuka TUI layar penuh dengan perintah CLI yang ramah script. Aplikasi utama dikompilasi menjadi satu binary (`tianshi.exe`), sedangkan fitur pengolahan/pemutaran media memakai FFmpeg eksternal bila tersedia.
 
-- **Windows 10/11** (IPC memakai Unix socket bawaan Windows 10+).
-- **Go 1.27.5+** (sesuai [go.mod](go.mod)).
-- **`gcc` (CGO aktif)** karena `github.com/mattn/go-sqlite3` dibangun dengan tag `sqlite_fts5`.
-- **`ffmpeg`, `ffprobe`, dan `ffplay`** (opsional, untuk menampilkan/memutar/mengirim foto, video, audio, stiker, dan foto profil):
-  ```powershell
-  winget install ffmpeg
-  ```
-- **Windows Terminal** dengan **Nerd Font** disarankan agar foto profil Sixel, ikon bulat, dan media inline tampil penuh. Di `conhost.exe` / PowerShell klasik atau terminal VS Code, foto profil otomatis diganti inisial.
+> Implementasi OS saat ini khusus **Windows 10/11**. Dukungan Linux/macOS (binary `tianshi`, konfigurasi `~/.config/tianshi/`) masih berupa rencana dan belum diimplementasikan.
 
-## Build & Test
+---
+
+## Preview
+
+Fallback pratinjau ASCII (`112×26`, data contoh, tanpa ANSI warna):
+
+```text
+ > Tianshi v0.1.0                                                                          ● Tersambung • 21:53
+╔╤═✦══════════════✦═╤╗╔╤═✦════════════════════════════✦═╤╦╤═✦═══════════════════════════════════════════════✦═╤╗
+║ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ║║ Chat Terbaru                 ✦ 3 ║ Budi                                                ║
+║  ♦  Chat      (1)  ║╠╪═✦════════════════════════════✦═╪╬╪═✦═══════════════════════════════════════════════✦═╪╣
+║ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ ║║  ⌕ Cari chat atau pesan...       ║  pesan ke-232  21:40                                ║
+║  ○  Status         ║║   ■   Arsip                      ║  pesan ke-233  21:40     ⡄                  ⡀       ║
+║                    ║║       1 chat                 (1) ║  pesan ke-234  21:40     ⡇           ⢠⡴⠶⠶⣦⣄ ⠃       ║
+║  ♣  Grup           ║║  K    Keluarga             21:53 ║  pesan ke-235  21:40   ⡠⠤⡧⠤⣀⣀        ⣟⢵⠑⢌⢜⢿⡆⠇       ║
+║                    ║║ ▀▀▀▀  ~Ani: rapat jam 8      (1) ║  pesan ke-236  21:40   ⠁⠲⠻⠃⢠⠺⢙⣂⢄     ⢻⣝⣦⡟⡀⢼⡇⡆  ⡀    ║
+║  ♥  Kontak         ║║  B    Budi                 21:40 ║  pesan ke-237  21:40   ⠙⠉⡘⠉⠻⠒⣬⡐⡠⢟⢧⠠⢤⠤⠤⢒⠇⢂⣴⡿⠃⠄⠠⠤⡧⠄   ║
+║                    ║║ ▀▀▀▀  pesan ke-249               ║  pesan ke-238  21:40     ⡇   ⡡⠨⢢⣈⠤⣥⠐⣈⣴⣤⣶⠿⢋⣀⣤⣤⣀⣀⠁    ║
+║  »  Channel        ║║                                  ║  pesan ke-239  21:40   ⣤ ⡇⢤⣄⠈  ⠐⢳⢈⣀⢇⢛⣯⣽⣶⣿⠟⠟⡉⠙⡙⠟⠿⣦⣄  ║
+║                    ║║                                  ║  pesan ke-240  21:40   ⣁⣼⣿⣄⡙⠁   ⠉⡇⣎⣸⠘⢛⡕⠠⢐⡬⠔⠒⠁⠒⠢⢅⠍⢻⡆ ║
+║  ☼  Setelan        ║║                                  ║  pesan ke-241  21:40   ⡛⢿⣿⠟⣫⡏⠉⠉⠉⣉⡏⠏⢿⠹⠭⠛⠉⠁  ⢀⣤⠤⢤⡈⡡⢹⡗ ║
+║                    ║║                                  ║  pesan ke-242  21:40   ⠛⠎⡏⠘⠋⢀  ⢀⡽⢈⠵⡎       ⢸⣽⣶⢶⣾⢶⣽⡇ ║
+║  ×  Keluar         ║║                                  ║  pesan ke-243  21:40     ⡇   ⠑⣄⠝⢉⡢⡜ ⠩⢙⠶⢄    ⣿⠿⠿⠧⡂⠿⣧ ║
+║                    ║║                                  ║  pesan ke-244  21:40   ⣄⣠⢃⣠⣠⠮⢚⠡⢱⣤⣞⣴⣷⣶⣿⣟⣶⣝⢢⣀ ⠘⠒⠂⢀⢃⢅⣿ ║
+║          ⡄     ⡆   ║║                                  ║  pesan ke-245  21:40    ⣴⡴⠄⣘⢐⣼⠰⢊⠈   ⡏⠙⠻⣷⣽⣆⢂⠩⠙⢂⢒⠩⣰⣾⠃ ║
+║  ⠠⠆⢀⡀⠤⠒⢒⢒⡗⡒⠢⠤⡈⡉⠏⠁  ║║                                  ║  pesan ke-246  21:40   ⠑⠒⡗⠒⠉⠉⠲⣶⣌⢍⠖⡠⡀⢉⣓⣴⢟⡿⠛⠻⠷⠷⣶⡶⠿⠛⠁  ║
+║ ⡀⡤⠊⢅⠘⢀⣃⡨⠭⡯⢅⣘⡀⠃⡨⠓⢦⣀ ║║                                  ║  pesan ke-247  21:40     ⡇ ⢀⣠  ⠉⠛⠷⠶⢤⣵⣵⡷⠟⠁           ║
+║⣴⣋⠢⢈⠔⠊⠁   ⡇  ⠈⠑⠦⡁⠔⠁⢦║║                                  ║  pesan ke-248  21:40    ⠈⠁  ⠈                       ║
+║⣿⣿⣷⣿⣷⣦    ⡇    ⠔⠉⢢⣵⣾║║                                  ║  pesan ke-249  21:40                                ║
+║⣿⣿⣿⣿⣿⣿⣢⡐⠒⠂⡟ ⢤⠔  ⣾⣿⣿⣿║║                                  ║──────────────────────────────────────────╴[+ File]╶─║
+║⣿⣿⠿⠿⢿⣿⣿⣿⣤⣄⡇⢀⣀⢰⣾⣿⣿⣿⣿⣿║║                                  ║  ketik pesan...                                     ║
+╚╧═✦══════════════✦═╧╝╚╧═✦════════════════════════════✦═╧╩╧═✦═══════════════════════════════════════════════✦═╧╝
+  [ i ] tulis   [ f ] file   [ a ] lampirkan   [ ↑↓ ] pilih   [ m ] menu   [ d ] detail   [ / ] cari
+```
+
+> Simpan screenshot asli Windows Terminal ke `docs/preview.png` lalu tampilkan di bagian ini agar tampilan warna, foto profil, dan media inline terlihat penuh.
+
+---
+
+## Features
+
+- **Tampilan & Mode Ringan:** tema navy-purple dengan bingkai tiang, wallpaper statis, animasi layar awal, notifikasi desktop, dan mode `--lite` tanpa gambar/animasi untuk penggunaan yang lebih ringan.
+- **Chat, Grup, Status & Channel:** pencarian inline, badge belum dibaca, menu klik kanan chat (lihat kontak/info, sematkan, arsipkan, blokir/buka blokir, hapus chat), Status 24 jam, manajemen grup dasar, Channel baca-saja, serta menu **Keluar** (tutup atau logout/ganti sesi).
+- **Pesan & Kartu:** format teks WhatsApp (tebal, miring, coret, kode, kutipan, daftar), balasan, edit, reaksi, bintang, daftar pesan disematkan, teruskan, hapus (termasuk sebagai admin grup), dokumen, polling, kontak, lokasi, dan acara.
+- **Media:** tampil/putar foto, video, video note, stiker (termasuk stiker bersuara), pesan suara dengan gelombang suara, file audio, tempel gambar dari clipboard, dan simpan ke Downloads. *(Dukungan gambar Sixel bergantung pada terminal; fitur media tertentu memerlukan FFmpeg.)*
+- **CLI & Otomasi:** daftar chat, baca riwayat, pencarian FTS5, kirim teks dari argumen/stdin, output `--json`, dan titip kirim ke sesi yang sedang terbuka.
+- **Profil & Privasi:** ubah nama, foto profil, centang biru, privasi status, dan Info/About sementara (`1 jam`, `8 jam`, `1 hari`, `2 hari`, `1 minggu`, atau kustom).
+
+Detail perintah dan tombol ada di [docs/cli.md](docs/cli.md) dan [docs/shortcuts.md](docs/shortcuts.md).
+
+---
+
+## Requirements
+
+- **OS:** Windows 10 atau Windows 11.
+- **Saat menjalankan binary jadi:**
+  - `ffmpeg`, `ffprobe`, dan `ffplay` *(opsional)* untuk menampilkan, memutar, atau mengirim media dan foto profil.
+  - **Terminal:** Terminal dengan dukungan Sixel diperlukan untuk menampilkan gambar inline (foto profil, ikon bulat, foto/video/stiker). Windows Terminal **1.22+** direkomendasikan.
+  - **Font:** Nerd Font direkomendasikan untuk ikon dan glyph tambahan *(tidak mengaktifkan Sixel)*.
+  - Pada terminal tanpa Sixel (mis. `conhost.exe` atau terminal VS Code), foto profil tampil sebagai inisial.
+- **Saat membangun dari source:**
+  - **Go `1.27.5`** (sesuai `go.mod`; diverifikasi dengan `go version go1.27.5 windows/amd64`).
+  - **`gcc` (CGO aktif)** hanya dibutuhkan waktu kompilasi SQLite FTS5, **bukan** saat menjalankan `tianshi.exe` yang sudah di-build.
+
+---
+
+## Installation
 
 ```powershell
+# Clone repository
+git clone https://github.com/Yenvys/tianshi.git
+cd tianshi
+
+# (Opsional) Pasang FFmpeg untuk dukungan media
+winget install ffmpeg
+
+# Buat folder output lalu build binary Windows
+New-Item -ItemType Directory -Force -Path bin | Out-Null
 $env:CGO_ENABLED = 1
-go build -tags sqlite_fts5 -ldflags "-s -w" -o bin\wa.exe ./cmd/wa
+go build -tags sqlite_fts5 -ldflags "-s -w" -o bin\tianshi.exe ./cmd/tianshi
 ```
 
 Menjalankan test:
@@ -51,227 +113,59 @@ Menjalankan test:
 go test -tags sqlite_fts5 ./...
 ```
 
-## Cara Pakai
+---
 
-### Tautkan akun & jalankan TUI
-
-```powershell
-# Tautkan lewat QR code di terminal
-.\bin\wa.exe login
-
-# Atau pakai kode pairing
-.\bin\wa.exe login --phone 62812xxxx
-
-# Buka TUI penuh (Tianshi)
-.\bin\wa.exe
-
-# Buka TUI hemat RAM (Tianshi Lite)
-.\bin\wa.exe --lite
-```
-
-### Perintah CLI
-
-| Perintah | Fungsi | Terhubung ke WhatsApp? |
-|---|---|---|
-| `wa [--lite] [--debug]` | Buka TUI layar penuh; jika belum login akan menawarkan QR / pairing (`--lite` hanya di root) | ya |
-| `wa login [--phone 62...]` | Tautkan perangkat lewat QR atau kode pairing | ya |
-| `wa logout` | Cabut perangkat, hapus sesi & riwayat lokal (chat di HP aman) | ya |
-| `wa send <tujuan> <teks>` | Kirim teks (`-` membaca dari stdin) | ya / titip via IPC |
-| `wa sync [--follow]` | Tarik pesan baru, atau tetap tersambung | ya |
-| `wa chats [--json]` | Daftar chat | tidak |
-| `wa read <chat> [-n 50] [--json]` | Tampilkan pesan terakhir di satu chat | tidak |
-| `wa search <kata> [--chat x] [-n 50] [--json]` | Cari pesan di riwayat lokal (FTS5) | tidak |
-| `wa status [--json]` | Status login, pemegang koneksi, ukuran DB, dan RAM | tidak |
-
-Flag global `--debug` tersedia di semua perintah untuk menampilkan log koneksi.
-
-Contoh penggunaan script:
+## Quick Start
 
 ```powershell
-.\bin\wa.exe chats --json
-.\bin\wa.exe search "invoice" -n 20 --json
-"Halo dari terminal" | .\bin\wa.exe send 62812xxxx -
+# Tautkan akun (QR code, atau tambah --phone 62812xxxx untuk kode pairing)
+.\bin\tianshi.exe login
+
+# Jalankan TUI penuh
+.\bin\tianshi.exe
+
+# Jalankan TUI mode ringan
+.\bin\tianshi.exe --lite
 ```
 
-## Mode `--lite`
+Menjalankan `.\bin\tianshi.exe` saat belum login juga langsung menawarkan kode pairing atau scan QR.
 
-Menjalankan `wa --lite` akan:
-- Tidak meminta dukungan gambar Sixel (`tea.RequestImageSupport`).
-- Mematikan foto profil, media inline, wallpaper, kompas, dan animasi.
-- Mengubah header menjadi 1 baris bertanda `[lite]` dan judul jendela menjadi `Tianshi Lite`.
-- Mempercepat timer idle pemangkasan memori dari 5 detik menjadi 2 detik.
-- Tetap menyediakan kartu teks, dokumen, polling, audio/pesan suara, dan penanda `[foto]`/`[stiker]` yang tetap bisa dibuka dari menu pesan.
+---
 
-## Shortcut TUI
+## Documentation
 
-### Global
-| Tombol | Fungsi |
-|---|---|
-| `/` | Cari pesan (atau filter daftar orang saat memilih anggota) |
-| `i` | Fokus ke kotak tulis pesan |
-| `q` | Keluar |
-| `Ctrl+C` | Salin teks yang diblok, atau keluar (2× jika masih ada pesan belum terkirim) |
+- **CLI Usage:** daftar perintah, mode `--lite`, dan contoh `--json`/stdin → [docs/cli.md](docs/cli.md)
+- **TUI Shortcuts:** seluruh tombol dan aksi mouse → [docs/shortcuts.md](docs/shortcuts.md)
+- **Configuration:** lokasi data (`%LOCALAPPDATA%\tianshi\` di Windows; rencana `~/.config/tianshi/` di Linux/macOS), `config.json`, Info/About, serta **prosedur backup & migrasi aman dari `whatsli`** → [docs/configuration.md](docs/configuration.md)
+- **Architecture:** diagram, struktur package, aturan koneksi, dan detail teknis → [docs/architecture.md](docs/architecture.md)
+- **Benchmarks:** hasil pengukuran lengkap & catatan pengujian → [docs/bench.md](docs/bench.md)
 
-### Daftar chat
-| Tombol | Fungsi |
-|---|---|
-| `j` / `k` atau `↑` / `↓` | Pindah pilihan |
-| `PgUp` / `PgDn` | Lompat per halaman |
-| `Enter` | Buka chat |
-| `Tab` / `Shift+Tab` | Pindah halaman menu kiri (`Chat`, `Status`, `Grup`, `Kontak`, `Channel`, `Setelan`) |
-| `c` | Buka daftar Kontak |
-| `s` | Buka Setelan |
-| `Esc` | Bersihkan filter pencarian / keluar dari mode Teruskan / kembali dari Arsip |
+---
 
-### Isi chat
-| Tombol | Fungsi |
-|---|---|
-| `j` / `k` atau `↑` / `↓` | Pilih pesan |
-| `PgUp` / `PgDn` | Gulir isi chat |
-| `G` / `End` | Lompat ke pesan terbaru |
-| `Enter` / `m` | Buka menu aksi pesan |
-| `d` | Buka detail chat / grup |
-| `f` | Pilih file untuk dikirim |
-| `a` | Menu lampiran tambahan (file, tempel gambar, polling, kontak, lokasi) |
-| `Ctrl+V` | Tempel gambar dari clipboard |
-| `Esc` | Kembali ke daftar chat |
+## Performance
 
-### Status & Kotak tulis
-- **Status:** `←`/`↑`/`k` sebelumnya, `→`/`↓`/`j` berikutnya, `Space` jeda/lanjut, `Esc` tutup.
-- **Kotak tulis:** `Enter` kirim, `Shift+Enter` baris baru, `Ctrl+O` pilih file, `Ctrl+V` tempel gambar, `PgUp`/`PgDn` gulir chat, `Esc` batal edit/balas/lampiran dan keluar ke isi chat.
+Contoh pengukuran pada satu mesin Windows 11 (`-tags sqlite_fts5 -ldflags "-s -w"`, metrik *private working set*):
 
-Klik kanan dan seleksi teks dengan mouse juga didukung.
-
-## Data Lokal & Konfigurasi
-
-Data disimpan di `%LOCALAPPDATA%\whatsli\` (berasal dari `os.UserCacheDir()` + `whatsli`):
-
-| File / Folder | Isi |
-|---|---|
-| `session.db` | Kunci login WhatsApp. **Jangan di-commit, dibagikan, atau di-sync ke cloud.** |
-| `messages.db` | Riwayat chat dan indeks pencarian FTS5 (cache SQLite dibatasi) |
-| `config.json` | Setelan privasi: `centang_biru` (bool) dan `lihat_status` (bool) |
-| `wa.lock`, `wa.sock` | File lock satu koneksi dan socket IPC |
-| `wa.log` | Log koneksi saat TUI berjalan |
-| `media/` | File sementara saat membuka/menyiapkan media; dikosongkan saat TUI dibuka dan ditutup |
-
-Contoh `config.json`:
-
-```json
-{
-  "centang_biru": true,
-  "lihat_status": true
-}
-```
-
-Nama field yang tidak dikenal akan ditolak oleh parser agar salah ketik tidak diam-diam mengaktifkan centang biru.
-
-## Performa & Bukti Pengecekan
-
-Hasil ukur pada Windows 11 dengan binary rilis (`-tags sqlite_fts5 -ldflags "-s -w"`). Metrik RAM utama adalah **private working set** (kolom Memory di Task Manager), diambil dengan `Win32_PerfRawData_PerfProc_Process`. Detail benchmark lain ada di [docs/bench.md](docs/bench.md).
-
-### Ringkasan
-
-| Kondisi | Private WS | CPU diam |
+| Kondisi | Private WS (sampel) | CPU diam |
 |---|---|---|
-| `wa sync --follow` (tanpa TUI, akun asli) | 10,4 MB | ~0% |
-| `wa` FULL — baru dibuka & diam di `wt.exe` | 13,36 MB | 0 ms / 3 dtk |
-| `wa` FULL — setelah dipakai aktif | 20,21–21,15 MB | 0 ms / 3 dtk |
-| `wa --lite` — baru dibuka & diam di `wt.exe` | 12,34–12,58 MB | 0 ms / 3 dtk |
-| `wa --lite` — idle ±26 menit | 12,48–16,05 MB | 0 ms / 3 dtk |
-| `wa --lite` — setelah dipakai aktif | 17,29–18,35 MB | 0 ms / 3 dtk |
+| `sync --follow` (tanpa TUI) | 10,4 MB | ~0% |
+| TUI `--lite` (fresh / idle ±26 mnt / aktif) | 12,3–18,4 MB | 0 ms / 3 dtk |
+| TUI FULL (fresh / stabil usai aktif / puncak aktif berat) | 13,4 / 30,1–31,5 / 43,5 MB | 0 ms / 3 dtk |
 
-### Uji berdampingan di Windows Terminal (`wt.exe`, fresh idle)
+Angka di atas **bukan jaminan pemakaian RAM di semua kondisi**, dan pengukuran diambil pada build terdahulu saat binary masih bernama `wa.exe` (sebelum rename ke `tianshi.exe`). Penggunaan aktual bergantung pada jumlah chat dan pesan yang disinkronkan, media yang dimuat, kondisi koneksi, terminal, konfigurasi sistem, serta durasi aplikasi berjalan. Proses `ffmpeg.exe` berjalan terpisah saat mengolah/memutar media dan langsung dilepas ketika selesai. Metodologi serta pemisahan pengujian akun asli vs data buatan ada di [docs/bench.md](docs/bench.md).
 
-Diukur 1 Januari 2027 (`bin\wa.exe` build `16:40:25`, akun asli, belum membuka chat):
+---
 
-| Mode | PID | Tahap | Private WS | Working Set | Private Bytes | CPU Total |
-|---|---|---|---|---|---|---|
-| LITE *(uji awal)* | `5084` | settled (±25 dtk+) | 12,34 MB | 31,24 MB | 58,39 MB | 0,234 s |
-| FULL | `668` | `t+5s` | 14,39 MB | 33,52 MB | 60,20 MB | 0,266 s |
-| FULL | `668` | `t+12s` | 13,36 MB | 32,50 MB | 59,05 MB | 0,266 s |
-| FULL | `668` | `t+20s` | 13,36 MB | 32,50 MB | 59,05 MB | 0,266 s |
-| FULL | `668` | `t+23s` | 13,36 MB | 32,50 MB | 59,05 MB | 0,266 s |
-| LITE | `7520` | `t+5s` | 12,58 MB | 31,46 MB | 58,53 MB | 0,125 s |
-| LITE | `7520` | `t+12s` | 12,58 MB | 31,46 MB | 58,53 MB | 0,125 s |
-| LITE | `7520` | `t+20s` | 12,48 MB | 31,43 MB | 58,42 MB | 0,125 s |
-| LITE | `7520` | `t+23s` | 12,48 MB | 31,43 MB | 58,42 MB | 0,125 s |
+## Disclaimer
 
-Delta CPU `t+20s..23s` pada kedua mode adalah **0 ms** (`ffmpeg`/`ffplay`: 0).
+**Tianshi** adalah client WhatsApp **tidak resmi (unofficial)** yang menggunakan [`go.mau.fi/whatsmeow`](https://github.com/tulir/whatsmeow). Project ini **tidak berafiliasi, disponsori, atau didukung** oleh Meta Platforms, Inc. atau WhatsApp LLC.
 
-### Log pemantauan berkala `wa.exe --lite` (PID `7520`)
+- Penggunaan client tidak resmi berisiko pembatasan atau pemblokiran akun sesuai Ketentuan Layanan WhatsApp. Gunakan dengan risiko sendiri.
+- Telepon/video call, multi-akun, dan broadcast/blast tidak didukung; header grup menampilkan jumlah total anggota karena jumlah anggota online tidak tersedia.
+- Jangan pernah membagikan atau meng-commit `session.db` karena berisi kunci login akun kamu.
 
-| Waktu | Cek | Private WS | Working Set | Private Bytes | CPU Total | Delta CPU (3 dtk) |
-|---|---|---|---|---|---|---|
-| `16:45` | `t+23s` | 12,48 MB | 31,43 MB | 58,42 MB | 0,125 s | 0 ms |
-| `16:46` | #5 | 12,74 MB | 31,74 MB | 58,66 MB | 0,234 s | 0 ms |
-| `16:51` | #6 | 12,88 MB | 31,95 MB | 58,79 MB | 0,266 s | 0 ms |
-| `16:56` | #7 | 14,25 MB | 34,05 MB | 60,29 MB | 0,484 s | 0 ms |
-| `16:58` | manual | 14,51 MB | 34,32 MB | 60,54 MB | 0,547 s | 0 ms |
-| `17:01` | #8 | 14,67 MB | 34,48 MB | 60,68 MB | 0,594 s | 0 ms |
-| `17:06` | #9 | 15,64 MB | 38,03 MB | 61,66 MB | 0,938 s | 0 ms |
-| `17:11` | #10 | 16,05 MB | 38,48 MB | 62,15 MB | 1,203 s | 0 ms |
+---
 
-### Log pemantauan berkala `wa.exe` FULL (build `dab6b18`, 1 jam)
+## License
 
-Diukur 1 Januari 2027 (`"C:\Users\alfar\Documents\code\whatsli\bin\wa.exe"`, akun asli, 12 putaran tiap 5 menit, tanpa `ffmpeg`/`ffplay` yang tertinggal):
-
-| Waktu | Cek | PID | Private WS | Working Set | Private Bytes | CPU Total | Delta CPU (3 dtk) | Catatan |
-|---|---|---|---|---|---|---|---|---|
-| `19:31` | #0 | `10908` | 23,87 MB | 45,86 MB | 69,21 MB | 4,609 s | 0 ms | idle |
-| `19:31` | #1 | `10908` | 23,87 MB | 45,86 MB | 69,21 MB | 4,609 s | 0 ms | idle |
-| `19:36` | #2 | `10908` | 37,94 MB | 62,50 MB | 83,14 MB | 10,328 s | 312,5 ms | aktif |
-| `19:41` | #3 | `14728` | 21,68 MB | 43,19 MB | 66,82 MB | 1,734 s | 0 ms | idle (sesi baru) |
-| `19:46` | #4 | `14728` | 30,75 MB | 52,73 MB | 76,24 MB | 11,734 s | 0 ms | idle usai aktif |
-| `19:51` | #5 | `14728` | 31,25 MB | 53,36 MB | 76,73 MB | 14,250 s | 31,2 ms | aktivitas ringan |
-| `19:56` | #6 | `14728` | 31,46 MB | 53,61 MB | 76,92 MB | 16,984 s | 0 ms | idle |
-| `20:01` | #7 | `14728` | 31,16 MB | 53,32 MB | 76,43 MB | 18,156 s | 46,9 ms | aktivitas ringan |
-| `20:06` | #8 | `14728` | 30,51 MB | 52,68 MB | 75,80 MB | 18,953 s | 0 ms | idle |
-| `20:11` | #9 | `14728` | 30,07 MB | 52,25 MB | 75,26 MB | 20,359 s | 0 ms | idle |
-| `20:16` | #10 | `14728` | 30,26 MB | 52,44 MB | 75,48 MB | 20,516 s | 0 ms | idle |
-| `20:21` | #11 | `14728` | 43,47 MB | 68,05 MB | 88,72 MB | 23,438 s | 937,5 ms | aktif berat |
-| `20:26` | #12 | `14728` | 43,13 MB | 68,00 MB | 88,37 MB | 32,094 s | 109,4 ms | aktif |
-
-> Catatan: pada mode FULL, puncak saat aktif berat berada di **37,9–43,5 MB**, lalu mendatar/turun ke **30,1–31,5 MB** saat diam dengan CPU **0 ms / 3 dtk**. Untuk pemakaian paling hemat, gunakan `--lite`.
-
-### Sampel saat dipakai aktif (1 Januari 2027)
-
-| Mode | PID | Waktu | Private WS | Working Set | Private Bytes | CPU Total | Delta CPU (3 dtk) |
-|---|---|---|---|---|---|---|---|
-| FULL *(build `16:20:28`)* | `148` | `16:30` | 20,21 MB | 41,95 MB | 66,51 MB | 1,422 s | 0 ms |
-| FULL *(build `16:20:28`)* | `148` | `16:35` | 21,15 MB | 42,68 MB | 67,02 MB | 1,734 s | — |
-| FULL *(build `16:20:28`)* | `148` | `16:36` | 21,01 MB | 42,53 MB | 66,78 MB | 1,766 s | 0 ms |
-| LITE *(build `16:40:25`)* | `11200` | `16:41` | 17,29 MB | 36,99 MB | 62,82 MB | 0,609 s | 0 ms |
-| LITE *(build `16:40:25`)* | `11200` | `16:42` | 18,35 MB | 39,19 MB | 63,88 MB | 1,547 s | 0 ms |
-
-> Catatan: pada uji PID `148`, `wa.exe` dijalankan lewat PowerShell klasik (`conhost.exe`). Build `16:40:25` hanya menambahkan flag `--lite`.
-
-## Arsitektur
-
-```
-cmd/wa/            entry point binary
-internal/app/      folder data, lock satu koneksi, config, clipboard, file picker, notifikasi (Windows)
-internal/wa/       adapter whatsmeow (satu-satunya package yang boleh import whatsmeow)
-internal/store/    SQLite, migrasi schema, query keyset, dan FTS5
-internal/ipc/      server & client Unix socket untuk titip kirim dan alih koneksi
-internal/book/     resolusi nama kontak dan sanitasi teks
-internal/media/    decode & konversi foto/video/audio lewat ffmpeg/ffprobe/ffplay
-internal/cli/      perintah Cobra
-internal/tui/      antarmuka Bubble Tea v2, kartu pesan, format teks, Sixel, wallpaper, dan ornamen
-```
-
-Aturan utama:
-1. **Maksimal satu proses terhubung ke WhatsApp.** Jika `wa` dibuka saat `wa sync --follow` aktif, TUI mengambil alih lewat IPC; TUI kedua akan ditolak.
-2. **Setiap proses yang terhubung wajib menyimpan pesan masuk**, termasuk `wa send` (`SynchronousAck` + `EnableDecryptedEventBuffer`).
-3. **Perintah baca tidak pernah membuka koneksi.** `chats`, `read`, `search`, dan `status` hanya membaca SQLite.
-4. **Batas `whatsmeow` ketat:** hanya `internal/wa` yang boleh mengimpornya.
-
-## Keamanan & Batasan
-
-- Karakter kontrol di nama dan isi pesan dibuang sebelum ditampilkan ke terminal.
-- Media dari orang lain diproses `ffmpeg` dengan `-protocol_whitelist file` dan daftar format terbatas; proses anak diikat ke Windows Job Object agar ikut mati saat `wa` ditutup.
-- File yang disimpan ke Downloads dibersihkan namanya (`safeName`) dan diberi `Zone.Identifier` (Mark of the Web).
-- Metadata EXIF/lokasi dibuang saat mengunggah foto, video, dan audio.
-- **Batasan:** telepon/video call, multi-akun, dan broadcast/blast tidak didukung; WhatsApp/`whatsmeow` juga tidak menyediakan jumlah anggota online secara langsung di grup, sehingga header grup menampilkan jumlah total anggota.
-
-Rancangan awal dan riwayat milestone tercatat di [PLAN.md](PLAN.md).
+Dilisensikan di bawah **MIT License** — lihat teks lengkap di [LICENSE](LICENSE) (`Copyright (c) 2027 Yenvys`).

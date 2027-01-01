@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"whatsli/internal/media"
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/media"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 // Outgoing adalah satu file yang mau dikirim, beserta cara mengirimnya.
@@ -53,7 +53,7 @@ func newAttachment(path, raw string) (*attachment, error) {
 		return nil, err
 	}
 	if info.Size() == 0 {
-		return nil, errors.New("filenya kosong")
+		return nil, errors.New("File kosong")
 	}
 	size := fmt.Sprintf("%d KB", max(info.Size()/1000, 1))
 	if info.Size() >= 1e6 {
@@ -68,7 +68,7 @@ func (m *model) canWrite() bool {
 
 func (m *model) readOnlyMsg() string {
 	if m.isChannel() {
-		return "channel cuma bisa dibaca"
+		return "Channel hanya dapat dibaca"
 	}
 	return readOnly
 }
@@ -84,7 +84,7 @@ func (m *model) attachFile(path, raw string) {
 		return
 	}
 	if (a.kind == "doc" || a.kind == "audio") && m.isStory() {
-		m.notice = "Status cuma bisa foto atau video"
+		m.notice = "Status hanya mendukung foto atau video"
 		return
 	}
 	m.stopEdit()
@@ -117,7 +117,7 @@ func (m *model) askFile(caption string) {
 	var items []item
 	switch {
 	case m.isStory():
-		items = []item{as("Pasang, kelihatan ke kontak", a.kind, false, false, false), full}
+		items = []item{as("Publikasikan ke kontak", a.kind, false, false, false), full}
 	case a.kind == "doc":
 		items = []item{as("Kirim dokumen", "doc", false, false, false)}
 	case a.kind == "audio":
@@ -127,7 +127,7 @@ func (m *model) askFile(caption string) {
 		items = []item{as(label, a.kind, false, false, false), full, as("Sekali lihat", a.kind, false, true, false), as("Sebagai dokumen", "doc", false, false, false)}
 	}
 	if a.raw != "" && caption == "" && !m.isStory() {
-		items = append(items, item{"Kirim alamatnya sebagai teks", func() tea.Cmd { return m.post(a.raw, nil) }})
+		items = append(items, item{"Kirim jalur file sebagai teks", func() tea.Cmd { return m.post(a.raw, nil) }})
 	}
 	m.ask(append(items, item{label: "Batal"})...)
 }
@@ -141,13 +141,13 @@ func (m *model) ask(items ...item) {
 func (m *model) hint() {
 	switch {
 	case m.attach != nil:
-		m.input.Placeholder = "caption, boleh kosong..."
+		m.input.Placeholder = "Tambahkan keterangan (opsional)..."
 	case m.isChannel():
-		m.input.Placeholder = "channel cuma bisa dibaca"
+		m.input.Placeholder = "Channel hanya dapat dibaca"
 	case !m.isStory():
-		m.input.Placeholder = "ketik pesan..."
+		m.input.Placeholder = "Ketik pesan..."
 	case m.canWrite():
-		m.input.Placeholder = "tulis status..."
+		m.input.Placeholder = "Tulis status..."
 	default:
 		m.input.Placeholder = readOnly
 	}

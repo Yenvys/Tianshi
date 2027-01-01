@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 func TestResolve(t *testing.T) {
@@ -64,8 +64,8 @@ func TestLine(t *testing.T) {
 		t.Errorf("akun resmi = %q", got)
 	}
 	for want, m := range map[string]store.Message{
-		"Gw: [foto] pantai":         {FromMe: true, Kind: "image", Text: "pantai"},
-		"Gw: halo [gagal terkirim]": {FromMe: true, Kind: "text", Text: "halo", Status: store.StatusFailed},
+		"Anda: [foto] pantai":         {FromMe: true, Kind: "image", Text: "pantai"},
+		"Anda: halo [gagal terkirim]": {FromMe: true, Kind: "text", Text: "halo", Status: store.StatusFailed},
 		"Budi: [pesan ditarik]":     {Sender: "1@s.whatsapp.net", Kind: "text", Revoked: true},
 		"+62811: halo [diedit]":     {Sender: "62811@s.whatsapp.net", Kind: "text", Text: "halo", EditedTS: 1},
 	} {
@@ -112,7 +112,7 @@ func TestTag(t *testing.T) {
 			t.Errorf("%q jadi %q, mau %q", in, got, want)
 		}
 	}
-	if got := b.Line(store.Message{FromMe: true, Kind: "image", Text: "buat @9990001"}); got != "Gw: [foto] buat @Budi Santoso" {
+	if got := b.Line(store.Message{FromMe: true, Kind: "image", Text: "buat @9990001"}); got != "Anda: [foto] buat @Budi Santoso" {
 		t.Errorf("di CLI: %q", got)
 	}
 	if got := (Book{}).Text("@62811", nil); got != "@62811" {

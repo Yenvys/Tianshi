@@ -159,7 +159,7 @@ func (db *DB) migrate() error {
 				return err
 			}
 		case v < 0 || v > version:
-			return fmt.Errorf("versi database %d tidak dikenal (whatsli ini memakai versi %d)", v, version)
+			return fmt.Errorf("versi database %d tidak dikenal (tianshi ini memakai versi %d)", v, version)
 		default:
 			for ; v < version; v++ {
 				if _, err := tx.Exec(upgrades[v]); err != nil {
@@ -495,4 +495,33 @@ func (db *DB) Owner() (owner string, err error) {
 func (db *DB) SetOwner(owner string) error {
 	_, err := db.Exec(`INSERT INTO meta VALUES ('owner', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, owner)
 	return err
+}
+
+// SetSelfInfo menyimpan Info/About profil yang terakhir dipasang dari whatsli beserta batas waktunya (unix detik),
+// karena GetUserInfo pada whatsmeow belum membaca About ephemeral MEX yang baru.
+func (db *DB) SetSelfInfo(text string, until int64) error {
+	return db.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO meta VALUES ('self_info', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, text); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO meta VALUES ('self_info_until', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, fmt.Sprint(until))
+		return err
+	})
+}
+
+func (db *DB) SelfInfo() (text string, err error) {
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'self_info'`).Scan(&text); errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	var untilStr string
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'self_info_until'`).Scan(&untilStr); err == nil {
+		var until int64
+		fmt.Sscan(untilStr, &until)
+		if until > 0 && time.Now().Unix() >= until {
+			return "", nil
+		}
+	}
+	return text, nil
 }

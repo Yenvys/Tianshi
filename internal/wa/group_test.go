@@ -75,7 +75,7 @@ func TestUbahGrupDitolak(t *testing.T) {
 			t.Fatalf("%v jadi %q, mau berisi %q", err, got, want)
 		}
 	}
-	for code, want := range map[int]string{403: "privasi", 404: "tidak terdaftar", 408: "baru saja keluar", 409: "sudah jadi anggota", 419: "penuh", 500: "500"} {
+	for code, want := range map[int]string{403: "privasi", 404: "tidak terdaftar", 408: "baru saja keluar", 409: "sudah menjadi anggota", 419: "penuh", 500: "500"} {
 		if got := memberError(code); !strings.Contains(got.Error(), want) {
 			t.Fatalf("kode %d jadi %q, mau berisi %q", code, got, want)
 		}

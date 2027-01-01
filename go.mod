@@ -1,4 +1,4 @@
-module whatsli
+module github.com/Yenvys/tianshi
 
 go 1.27.5
 

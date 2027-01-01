@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"go.mau.fi/util/jsontime"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 
-	"whatsli/internal/media"
+	"github.com/Yenvys/tianshi/internal/media"
 )
 
 const (
@@ -121,12 +122,23 @@ func (c *Client) SetProfileName(ctx context.Context, name string) error {
 	return nil
 }
 
-func (c *Client) SetProfileInfo(ctx context.Context, text string) error {
+func (c *Client) SetProfileInfo(ctx context.Context, text string, d time.Duration) error {
 	if !c.wm.WaitForConnection(30 * time.Second) {
 		return errOffline
 	}
-	if err := c.wm.SetStatusMessage(ctx, types.SetStatusInput{Text: &text}); err != nil {
+	in := types.SetStatusInput{Text: &text}
+	if d > 0 {
+		in.Duration = jsontime.S(d)
+	}
+	if err := c.wm.SetStatusMessage(ctx, in); err != nil {
 		return fmt.Errorf("gagal mengganti info: %w", err)
+	}
+	until := int64(0)
+	if text != "" && d > 0 {
+		until = time.Now().Add(d).Unix()
+	}
+	if err := c.DB.SetSelfInfo(text, until); err != nil {
+		c.log.Warnf("Gagal menyimpan cache info profil: %v", err)
 	}
 	return nil
 }

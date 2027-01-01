@@ -12,7 +12,7 @@ import (
 
 // Holder mengembalikan proses yang sedang memegang koneksi, atau pid 0 kalau tidak ada.
 func Holder(dir string) (who string, pid int) {
-	path := filepath.Join(dir, "wa.lock")
+	path := filepath.Join(dir, "tianshi.lock")
 	// Pemegang kunci tidak mengizinkan proses lain menulis, jadi gagal dibuka berarti sedang dipakai.
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err == nil {

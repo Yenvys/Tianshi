@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/signal"
 
-	"whatsli/internal/cli"
+	"github.com/Yenvys/tianshi/internal/cli"
 )
 
 func main() {

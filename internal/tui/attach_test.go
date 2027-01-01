@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 func newFile(t *testing.T, name string) string {
@@ -33,7 +33,7 @@ func TestSeretFoto(t *testing.T) {
 	path := newFile(t, "foto pantai.jpg")
 	f.click("Budi", tea.MouseLeft)
 	f.do(tea.PasteMsg{Content: `"` + path + `"`}) // begini Windows Terminal menulis file yang diseret
-	f.want("sebelum dikirim", true, "foto pantai.jpg", "2,3 MB", "ke Budi", "caption")
+	f.want("sebelum dikirim", true, "foto pantai.jpg", "2,3 MB", "ke Budi", "keterangan")
 	f.wantSent()
 	f.keys("sunset", "enter")
 	f.want("pilihan", true, "Kirim foto", "Kualitas asli", "Sekali lihat", "Sebagai dokumen", "Batal")
@@ -98,7 +98,7 @@ func TestAlamatFileDiketik(t *testing.T) { // VS Code mengetik alamat file yang 
 	f.wantSent()
 	f.keys("enter")
 	f.want("pilihan", true, "Kirim video")
-	f.click("Kirim alamatnya sebagai teks", tea.MouseLeft)
+	f.click("Kirim jalur file sebagai teks", tea.MouseLeft)
 	f.wantSent(budi + "|" + typed + "|")
 	f.want("setelah itu", false, "ke Budi")
 }
@@ -140,12 +140,12 @@ func TestFileUntukStatus(t *testing.T) {
 	f.want("status orang", false, "[+ File]")
 	f.do(tea.PasteMsg{Content: newFile(t, "a.jpg")})
 	f.want("status orang", false, "a.jpg")
-	f.click("Status gw", tea.MouseLeft)
+	f.click("Status saya", tea.MouseLeft)
 	f.do(tea.PasteMsg{Content: newFile(t, "a.pdf")})
-	f.want("dokumen", true, "cuma bisa foto atau video")
+	f.want("dokumen", true, "hanya mendukung foto atau video")
 	f.do(tea.PasteMsg{Content: newFile(t, "a.jpg")})
 	f.keys("enter")
-	f.want("pilihan", true, "Pasang, kelihatan ke kontak", "Kualitas asli")
+	f.want("pilihan", true, "Publikasikan ke kontak", "Kualitas asli")
 	f.want("pilihan", false, "Sekali lihat", "Sebagai dokumen")
 	f.keys("enter")
 	f.wantSent(store.Story + gw + `|a.jpg|image "" asli=false sekali=false|`)

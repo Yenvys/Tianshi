@@ -21,7 +21,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 var (
@@ -345,7 +345,7 @@ func TestNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names[budi.String()] != "Budi Santoso" || names[ani.String()] != "~Ani" || names[me.String()] != "Gw" || len(names) != 3 {
+	if names[budi.String()] != "Budi Santoso" || names[ani.String()] != "~Ani" || names[me.String()] != "Anda" || len(names) != 3 {
 		t.Fatalf("%q", names)
 	}
 }

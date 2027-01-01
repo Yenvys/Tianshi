@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"whatsli/internal/book"
-	"whatsli/internal/ipc"
-	"whatsli/internal/wa"
+	"github.com/Yenvys/tianshi/internal/book"
+	"github.com/Yenvys/tianshi/internal/ipc"
+	"github.com/Yenvys/tianshi/internal/wa"
 )
 
 var sendCmd = &cobra.Command{

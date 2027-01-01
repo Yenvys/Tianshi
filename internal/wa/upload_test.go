@@ -9,8 +9,8 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 
-	"whatsli/internal/media"
-	"whatsli/internal/store"
+	"github.com/Yenvys/tianshi/internal/media"
+	"github.com/Yenvys/tianshi/internal/store"
 )
 
 func TestPesanFile(t *testing.T) {
@@ -58,7 +58,7 @@ func TestKirimFileDitolak(t *testing.T) {
 	c := client(t)
 	for _, tc := range []struct{ chat, path, want string }{
 		{store.Story + budi.String(), "a.jpg", "tujuan tidak valid"},
-		{store.Story + me.String(), "a.pdf", "cuma bisa foto atau video"},
+		{store.Story + me.String(), "a.pdf", "status hanya mendukung foto atau video"},
 	} {
 		if err := c.SendFile(context.Background(), tc.chat, "", File{Path: tc.path, Kind: media.Kind(tc.path)}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s %s: %v, mau %q", tc.chat, tc.path, err, tc.want)

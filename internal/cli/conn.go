@@ -11,12 +11,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"whatsli/internal/app"
-	"whatsli/internal/ipc"
-	"whatsli/internal/wa"
+	"github.com/Yenvys/tianshi/internal/app"
+	"github.com/Yenvys/tianshi/internal/ipc"
+	"github.com/Yenvys/tianshi/internal/wa"
 )
 
-const socket = "wa.sock"
+const socket = "tianshi.sock"
 
 // connected menjalankan fn sebagai satu-satunya proses yang boleh terhubung.
 func connected(cmd *cobra.Command, fn func(dir string, c *wa.Client) error) error {
@@ -31,7 +31,7 @@ func connected(cmd *cobra.Command, fn func(dir string, c *wa.Client) error) erro
 	defer release()
 	var log io.Writer = os.Stderr
 	if !cmd.HasParent() { // TUI memakai seluruh layar, jadi lognya ke file
-		f, err := os.Create(filepath.Join(dir, "wa.log"))
+		f, err := os.Create(filepath.Join(dir, "tianshi.log"))
 		if err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func serve(ctx context.Context, dir string, c *wa.Client, stop func()) (net.List
 			time.AfterFunc(100*time.Millisecond, stop) // jawabannya terkirim dulu
 			return ipc.Response{}
 		case r.Cmd == "stop":
-			return ipc.Response{Error: "whatsli sudah terbuka di terminal lain"}
+			return ipc.Response{Error: "Tianshi sudah terbuka di terminal lain"}
 		}
 		return ipc.Response{Error: "perintah tidak dikenal: " + r.Cmd}
 	})

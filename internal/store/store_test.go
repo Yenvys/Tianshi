@@ -421,6 +421,23 @@ func TestPesanTerakhirDiDaftar(t *testing.T) {
 	}
 }
 
+func TestSelfInfo(t *testing.T) {
+	db := temp(t)
+	now := time.Now().Unix()
+	must(t, db.SetSelfInfo("lagi sibuk", now+60))
+	if got, err := db.SelfInfo(); err != nil || got != "lagi sibuk" {
+		t.Fatalf("SelfInfo = %q, %v", got, err)
+	}
+	must(t, db.SetSelfInfo("sudah lewat", now-1))
+	if got, err := db.SelfInfo(); err != nil || got != "" {
+		t.Fatalf("SelfInfo expired = %q, %v", got, err)
+	}
+	must(t, db.SetSelfInfo("", 0))
+	if got, err := db.SelfInfo(); err != nil || got != "" {
+		t.Fatalf("SelfInfo cleared = %q, %v", got, err)
+	}
+}
+
 func TestDeleteChat(t *testing.T) {
 	db := temp(t)
 	m := msg("D1", "halo dunia")
