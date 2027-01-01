@@ -17,10 +17,13 @@ import (
 )
 
 const (
-	photoSide = 1600 // sisi terpanjang foto biasa
-	videoSide = 1280
-	videoRate = 3_000_000 // bit per detik, di atas ini dikecilkan
+	photoSide    = 1600 // sisi terpanjang foto biasa
+	videoSide    = 1280
+	videoRate    = 3_000_000 // bit per detik, di atas ini dikecilkan
+	flattenAlpha = "format=rgba,split[a][b];[a]drawbox=c=white:t=fill:replace=1[a];[a][b]overlay=format=auto"
 )
+
+var jfifHeader = []byte{0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00}
 
 // Ready adalah foto atau video yang siap diunggah.
 type Ready struct {
@@ -75,7 +78,7 @@ func Photo(ctx context.Context, src, dst string, full bool) (r Ready, err error)
 	defer f.Close()
 	var filters []string
 	if ext := strings.ToLower(filepath.Ext(src)); ext == ".png" || ext == ".webp" { // JPEG tidak bisa tembus pandang
-		filters = append(filters, "format=rgba,split[a][b];[a]drawbox=c=white:t=fill:replace=1[a];[a][b]overlay=format=auto")
+		filters = append(filters, flattenAlpha)
 	}
 	quality := []string{"-qmin", "1", "-q:v", "1"}
 	if !full {
@@ -243,13 +246,42 @@ func probeAudio(ctx context.Context, path string) (int, error) {
 	return int(math.Round(secs)), nil
 }
 
-// Square memotong foto jadi persegi 640 x 640 untuk foto profil.
+// Square memotong foto jadi persegi 640 x 640 berformat JPEG JFIF standar untuk foto profil.
 func Square(ctx context.Context, src string) ([]byte, error) {
 	f, err := os.Open(src) // lewat pipa, sama seperti Photo
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return run(ctx, f, "ffmpeg", "-nostdin", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-map_metadata", "-1", "-frames:v", "1",
-		"-vf", "crop='min(iw,ih)':'min(iw,ih)',scale=640:640", "-q:v", "3", "-pix_fmt", "yuvj420p", "-f", "mjpeg", "pipe:1")
+	vf := "crop='min(iw,ih)':'min(iw,ih)',scale=640:640"
+	if ext := strings.ToLower(filepath.Ext(src)); ext == ".png" || ext == ".webp" { // JPEG tidak bisa tembus pandang
+		vf = flattenAlpha + "," + vf
+	}
+	out, err := run(ctx, f, "ffmpeg", "-nostdin", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-map_metadata", "-1", "-frames:v", "1",
+		"-fflags", "+bitexact", "-flags:v", "+bitexact", "-vf", vf, "-q:v", "2", "-pix_fmt", "yuvj420p", "-f", "mjpeg", "pipe:1")
+	if err != nil {
+		return nil, err
+	}
+	img, err := jpeg.Decode(bytes.NewReader(out))
+	if err != nil {
+		return nil, errors.New("file ini tidak bisa diolah sebagai JPEG")
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}); err != nil {
+		return nil, err
+	}
+	return ensureJFIF(buf.Bytes())
+}
+
+func ensureJFIF(out []byte) ([]byte, error) {
+	if len(out) < 4 || out[0] != 0xff || out[1] != 0xd8 {
+		return nil, errors.New("file ini tidak bisa diolah sebagai JPEG")
+	}
+	if out[2] == 0xff && out[3] == 0xe0 {
+		return out, nil
+	}
+	buf := make([]byte, 0, len(out)+len(jfifHeader))
+	buf = append(buf, out[:2]...)
+	buf = append(buf, jfifHeader...)
+	return append(buf, out[2:]...), nil
 }

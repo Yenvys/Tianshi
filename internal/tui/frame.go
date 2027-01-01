@@ -267,8 +267,7 @@ func (m *model) viewHead() []string {
 	if m.headH() == 1 {
 		return []string{across(left)}
 	}
-	number, _, _ := strings.Cut(m.Me, "@")
-	about := []string{bold.Render("WhatsApp Terminal Client"), faint.Render("Versi " + m.Version), faint.Render("+" + number), faint.Render(thousands(m.total) + " pesan tersimpan")}
+	about := []string{bold.Render("WhatsApp Terminal Client"), faint.Render("Versi " + m.Version), faint.Render(thousands(m.total) + " pesan tersimpan"), ""}
 	logo := make([]string, 5)
 	if m.w >= 116 {
 		for i, s := range art("logo", 30, 5, m.frame) {

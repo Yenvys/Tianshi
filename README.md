@@ -1,11 +1,6 @@
-```text
-  ✦
- ╭┼╮   _____ _                 _     _
- ╰┼╯  |_   _(_) __ _ _ __  ___| |__ (_)
-  │     | | | |/ _` | '_ \/ __| '_ \| |
-  ✦     | | | | (_| | | | \__ \ | | | |
-        |_| |_|\__,_|_| |_|___/_| |_|_|
-```
+<p align="center">
+  <img src="docs/banner.png" alt="Tianshi" width="760">
+</p>
 
 # Tianshi
 
@@ -29,38 +24,13 @@ Client WhatsApp untuk terminal — TUI layar penuh dan CLI dalam satu executable
 
 ## Preview
 
-Fallback pratinjau ASCII (`112×26`, data contoh, tanpa ANSI warna):
+![Tampilan chat Tianshi dengan media inline, dokumen, audio, dan pesan suara](docs/preview.jpg)
 
-```text
- > Tianshi v0.1.0                                                                          ● Tersambung • 21:53
-╔╤═✦══════════════✦═╤╗╔╤═✦════════════════════════════✦═╤╦╤═✦═══════════════════════════════════════════════✦═╤╗
-║ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ║║ Chat Terbaru                 ✦ 3 ║ Budi                                                ║
-║  ♦  Chat      (1)  ║╠╪═✦════════════════════════════✦═╪╬╪═✦═══════════════════════════════════════════════✦═╪╣
-║ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ ║║  ⌕ Cari chat atau pesan...       ║  pesan ke-232  21:40                                ║
-║  ○  Status         ║║   ■   Arsip                      ║  pesan ke-233  21:40     ⡄                  ⡀       ║
-║                    ║║       1 chat                 (1) ║  pesan ke-234  21:40     ⡇           ⢠⡴⠶⠶⣦⣄ ⠃       ║
-║  ♣  Grup           ║║  K    Keluarga             21:53 ║  pesan ke-235  21:40   ⡠⠤⡧⠤⣀⣀        ⣟⢵⠑⢌⢜⢿⡆⠇       ║
-║                    ║║ ▀▀▀▀  ~Ani: rapat jam 8      (1) ║  pesan ke-236  21:40   ⠁⠲⠻⠃⢠⠺⢙⣂⢄     ⢻⣝⣦⡟⡀⢼⡇⡆  ⡀    ║
-║  ♥  Kontak         ║║  B    Budi                 21:40 ║  pesan ke-237  21:40   ⠙⠉⡘⠉⠻⠒⣬⡐⡠⢟⢧⠠⢤⠤⠤⢒⠇⢂⣴⡿⠃⠄⠠⠤⡧⠄   ║
-║                    ║║ ▀▀▀▀  pesan ke-249               ║  pesan ke-238  21:40     ⡇   ⡡⠨⢢⣈⠤⣥⠐⣈⣴⣤⣶⠿⢋⣀⣤⣤⣀⣀⠁    ║
-║  »  Channel        ║║                                  ║  pesan ke-239  21:40   ⣤ ⡇⢤⣄⠈  ⠐⢳⢈⣀⢇⢛⣯⣽⣶⣿⠟⠟⡉⠙⡙⠟⠿⣦⣄  ║
-║                    ║║                                  ║  pesan ke-240  21:40   ⣁⣼⣿⣄⡙⠁   ⠉⡇⣎⣸⠘⢛⡕⠠⢐⡬⠔⠒⠁⠒⠢⢅⠍⢻⡆ ║
-║  ☼  Setelan        ║║                                  ║  pesan ke-241  21:40   ⡛⢿⣿⠟⣫⡏⠉⠉⠉⣉⡏⠏⢿⠹⠭⠛⠉⠁  ⢀⣤⠤⢤⡈⡡⢹⡗ ║
-║                    ║║                                  ║  pesan ke-242  21:40   ⠛⠎⡏⠘⠋⢀  ⢀⡽⢈⠵⡎       ⢸⣽⣶⢶⣾⢶⣽⡇ ║
-║  ×  Keluar         ║║                                  ║  pesan ke-243  21:40     ⡇   ⠑⣄⠝⢉⡢⡜ ⠩⢙⠶⢄    ⣿⠿⠿⠧⡂⠿⣧ ║
-║                    ║║                                  ║  pesan ke-244  21:40   ⣄⣠⢃⣠⣠⠮⢚⠡⢱⣤⣞⣴⣷⣶⣿⣟⣶⣝⢢⣀ ⠘⠒⠂⢀⢃⢅⣿ ║
-║          ⡄     ⡆   ║║                                  ║  pesan ke-245  21:40    ⣴⡴⠄⣘⢐⣼⠰⢊⠈   ⡏⠙⠻⣷⣽⣆⢂⠩⠙⢂⢒⠩⣰⣾⠃ ║
-║  ⠠⠆⢀⡀⠤⠒⢒⢒⡗⡒⠢⠤⡈⡉⠏⠁  ║║                                  ║  pesan ke-246  21:40   ⠑⠒⡗⠒⠉⠉⠲⣶⣌⢍⠖⡠⡀⢉⣓⣴⢟⡿⠛⠻⠷⠷⣶⡶⠿⠛⠁  ║
-║ ⡀⡤⠊⢅⠘⢀⣃⡨⠭⡯⢅⣘⡀⠃⡨⠓⢦⣀ ║║                                  ║  pesan ke-247  21:40     ⡇ ⢀⣠  ⠉⠛⠷⠶⢤⣵⣵⡷⠟⠁           ║
-║⣴⣋⠢⢈⠔⠊⠁   ⡇  ⠈⠑⠦⡁⠔⠁⢦║║                                  ║  pesan ke-248  21:40    ⠈⠁  ⠈                       ║
-║⣿⣿⣷⣿⣷⣦    ⡇    ⠔⠉⢢⣵⣾║║                                  ║  pesan ke-249  21:40                                ║
-║⣿⣿⣿⣿⣿⣿⣢⡐⠒⠂⡟ ⢤⠔  ⣾⣿⣿⣿║║                                  ║──────────────────────────────────────────╴[+ File]╶─║
-║⣿⣿⠿⠿⢿⣿⣿⣿⣤⣄⡇⢀⣀⢰⣾⣿⣿⣿⣿⣿║║                                  ║  ketik pesan...                                     ║
-╚╧═✦══════════════✦═╧╝╚╧═✦════════════════════════════✦═╧╩╧═✦═══════════════════════════════════════════════✦═╧╝
-  [ i ] tulis   [ f ] file   [ a ] lampirkan   [ ↑↓ ] pilih   [ m ] menu   [ d ] detail   [ / ] cari
-```
+| Layar awal | Setelan & profil | Mode `--lite` |
+| :---: | :---: | :---: |
+| ![Layar awal Tianshi](docs/welcome.jpg) | ![Halaman profil Tianshi](docs/profile.jpg) | ![Mode lite Tianshi](docs/lite.jpg) |
 
-> Simpan screenshot asli Windows Terminal ke `docs/preview.png` lalu tampilkan di bagian ini agar tampilan warna, foto profil, dan media inline terlihat penuh.
+*Seluruh nama chat, nama grup, nama file pribadi, dan nomor telepon pada screenshot telah disensor.*
 
 ---
 

@@ -119,12 +119,22 @@ func TestSiapkanFileRusak(t *testing.T) {
 }
 
 func TestFotoProfilPersegi(t *testing.T) {
-	src := contoh(t, "a.png", "-f", "lavfi", "-i", "color=red:s=900x300", "-frames:v", "1")
+	src := contoh(t, "a.png", "-f", "lavfi", "-i", "color=black@0:s=900x300,format=rgba", "-frames:v", "1")
 	raw, err := Square(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if size, err := jpeg.DecodeConfig(bytes.NewReader(raw)); err != nil || size.Width != 640 || size.Height != 640 {
-		t.Fatalf("%dx%d, %v", size.Width, size.Height, err)
+	if !bytes.HasPrefix(raw, []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00}) {
+		t.Fatalf("header bukan JPEG JFIF: %x", raw[:min(len(raw), 16)])
+	}
+	if bytes.Contains(raw, []byte("Lavc")) {
+		t.Fatal("marker komentar Lavc masih ikut")
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil || img.Bounds().Dx() != 640 || img.Bounds().Dy() != 640 {
+		t.Fatalf("%v, %v", img, err)
+	}
+	if c := color.NRGBAModel.Convert(img.At(320, 320)).(color.NRGBA); c.R < 245 {
+		t.Fatalf("latar tembus pandang jadi %v, mau putih", c)
 	}
 }

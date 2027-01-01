@@ -155,9 +155,36 @@ func (c *Client) SetProfilePhoto(ctx context.Context, path string) error {
 	if !c.wm.WaitForConnection(30 * time.Second) {
 		return errOffline
 	}
-	if _, err := c.wm.SetGroupPhoto(ctx, types.EmptyJID, raw); err != nil { // tanpa tujuan berarti foto kita sendiri
+	_, err := c.wm.SetGroupPhoto(ctx, types.EmptyJID, raw) // tanpa tujuan berarti foto kita sendiri
+	if errors.Is(err, whatsmeow.ErrInvalidImageFormat) && raw != nil {
+		c.logProfilePhotoErr("empty", path, raw, err)
+		if self := c.wm.Store.GetJID().ToNonAD(); !self.IsEmpty() {
+			_, err = c.wm.SetGroupPhoto(ctx, self, raw)
+			if err != nil {
+				c.logProfilePhotoErr("self", path, raw, err)
+			} else {
+				c.log.Warnf("SetProfilePhoto(self) berhasil")
+			}
+		}
+	} else if err != nil {
+		c.logProfilePhotoErr("empty", path, raw, err)
+	}
+	if err != nil {
 		return fmt.Errorf("gagal mengganti foto: %w", err)
 	}
 	c.forgetAvatar(c.wm.Store.GetJID())
 	return nil
+}
+
+func (c *Client) logProfilePhotoErr(target, path string, raw []byte, err error) {
+	var iqErr *whatsmeow.IQError
+	code, text, node := 0, "", ""
+	if errors.As(err, &iqErr) {
+		code, text = iqErr.Code, iqErr.Text
+		if iqErr.ErrorNode != nil {
+			node = iqErr.ErrorNode.String()
+		}
+	}
+	c.log.Warnf("SetProfilePhoto(%s) gagal: ext=%s len=%d head=%x code=%d text=%q node=%s err=%v",
+		target, strings.ToLower(filepath.Ext(path)), len(raw), raw[:min(len(raw), 24)], code, text, node, err)
 }

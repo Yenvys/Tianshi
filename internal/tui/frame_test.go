@@ -144,10 +144,13 @@ func TestSetelan(t *testing.T) {
 func TestKepalaDanKeluar(t *testing.T) {
 	f := start(t, 160, 45)
 	head := strings.Join(strings.Split(f.screen(), "\n")[:f.headH()], "\n")
-	for _, s := range []string{"WhatsApp Terminal Client", "Versi 9.9", "+62800", "252 pesan"} {
+	for _, s := range []string{"WhatsApp Terminal Client", "Versi 9.9", "252 pesan"} {
 		if !strings.Contains(head, s) {
 			t.Fatalf("%q tidak ada di samping judul\n%s", s, head)
 		}
+	}
+	if strings.Contains(head, "+62800") {
+		t.Fatalf("nomor telepon seharusnya disembunyikan dari header\n%s", head)
 	}
 	f.want("sudah tidak perlu halamannya", false, "Tentang")
 	x, y := f.at("Keluar ")
