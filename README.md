@@ -4,7 +4,7 @@
 
 # Tianshi
 
-Client WhatsApp untuk terminal — TUI layar penuh dan CLI dalam satu executable utama, tanpa browser atau Electron.
+*A whisper from beyond the terminal.*
 
 ![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)
