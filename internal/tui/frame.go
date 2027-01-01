@@ -13,7 +13,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/book"
 	"whatsli/internal/store"
 )
 
@@ -26,14 +25,17 @@ var pages = []section{
 	{rowStatus, "\uf192", "○", "Status"},
 	{rowGrup, "\uf0c0", "♣", "Grup"},
 	{rowKontak, "\uf2bb", "♥", "Kontak"},
+	{rowChannel, "\uf09e", "»", "Channel"},
 	{rowSetelan, "\uf013", "☼", "Setelan"},
-	{rowTentang, "\uf05a", "?", "Tentang"},
 	{rowKeluar, "\uf08b", "×", "Keluar"},
 }
 
-const folders = 5 // pages yang punya daftar sendiri
+const folders = 6 // pages yang punya daftar sendiri
 
-var archive = section{rowArsip, "\uf187", "■", "Arsip"}
+var (
+	archive = section{rowArsip, "\uf187", "■", "Arsip"}
+	lock    = section{rowPrivasi, "\uf023", "■", "Privasi"}
+)
 
 // page adalah halaman yang tersorot di menu. Arsip bagian dari daftar chat.
 func (m *model) page() string {
@@ -60,7 +62,7 @@ func (m *model) headH() int {
 	case !m.framed():
 		return 0
 	case m.w >= 100 && m.full >= 34:
-		return 5
+		return 6
 	}
 	return 1
 }
@@ -151,7 +153,15 @@ func (m *model) pitch() int {
 	return 2
 }
 
-func (m *model) listN() int { return max(1, (m.h-2)/m.pitch()) }
+// listHeadH adalah tinggi bar pencarian di atas daftar chat (0 kalau layar terlalu sempit/pendek).
+func (m *model) listHeadH() int {
+	if m.framed() && m.h >= 16 && m.folder != rowSetelan {
+		return 1
+	}
+	return 0
+}
+
+func (m *model) listN() int { return max(1, (m.h-2-m.listHeadH())/m.pitch()) }
 
 // railStep adalah baris pertama menu dan jarak antarpilihannya.
 func (m *model) railStep() (first, step int) {
@@ -162,7 +172,7 @@ func (m *model) railStep() (first, step int) {
 }
 
 // rowAt adalah baris isi tempat nama di baris daftar ke-i.
-func (m *model) rowAt(i int) int { return i*m.pitch() + m.pitch() - 1 }
+func (m *model) rowAt(i int) int { return m.listHeadH() + i*m.pitch() + m.pitch() - 1 }
 
 // artH adalah tinggi awan di bawah menu kiri, 0 kalau tidak muat.
 func (m *model) artH() int {
@@ -183,11 +193,13 @@ func (m *model) compassW() int {
 
 // --- gambar
 
-func (m *model) icon(p section) string {
+func (m *model) icon(p section) string { return m.glyph(p.icon, p.plain) }
+
+func (m *model) glyph(nerd, plain string) string {
 	if m.vscode {
-		return p.plain
+		return plain
 	}
-	return p.icon
+	return nerd
 }
 
 func (m *model) state() string {
@@ -201,36 +213,102 @@ func (m *model) state() string {
 	return s
 }
 
+func (m *model) stats() (chats, contacts, groups int) {
+	for _, c := range m.book.Chats {
+		chats++
+		if strings.HasSuffix(c.JID, "@g.us") {
+			groups++
+		}
+	}
+	for jid, name := range m.book.Names {
+		if strings.HasSuffix(jid, "@s.whatsapp.net") && !strings.HasPrefix(name, "~") {
+			contacts++
+		}
+	}
+	return chats, contacts, groups
+}
+
+// pillar memberi kesan tiang berlekuk (kapital terang di atas, cincin batu berkala, dan alas di bawah).
+func pillar(y, total int, ch string) string {
+	switch {
+	case y == 0 || y == total-1 || (total >= 12 && y%6 == 0):
+		return accent2.Render(ch)
+	case y == 1 || y == total-2:
+		return accent.Render(ch)
+	}
+	return edgeS.Render(ch)
+}
+
+// beam merender balok penopang dengan tumpuan (╤/╧), ornamen ✦, dan sambungan di tiap ujungnya.
+func beam(w int, cap string) string {
+	if w >= 14 {
+		return accent.Render(cap) + edgeS.Render("═") + accent2.Render("✦") + edgeS.Render(strings.Repeat("═", w-6)) + accent2.Render("✦") + edgeS.Render("═") + accent.Render(cap)
+	}
+	if w >= 6 {
+		return accent.Render(cap) + edgeS.Render(strings.Repeat("═", w-2)) + accent.Render(cap)
+	}
+	return edgeS.Render(strings.Repeat("═", max(0, w)))
+}
+
 func (m *model) viewHead() []string {
 	left, right := " > Tianshi v"+m.Version, m.state()+faint.Render(" • ")+time.Now().Format("15:04")+" "
-	out := []string{left + strings.Repeat(" ", max(1, m.w-ansi.StringWidth(left+right))) + right}
-	if m.headH() == 1 {
-		return out
+	across := func(left string) string {
+		return left + strings.Repeat(" ", max(1, m.w-ansi.StringWidth(left+right))) + right
 	}
-	logo := art("logo", 17, 3, m.frame)
-	for i, s := range []string{"╺┳╸  ╻  ┏━┓  ┏┓╻  ┏━┓  ╻ ╻  ╻", " ┃   ┃  ┣━┫  ┃┗┫  ┗━┓  ┣━┫  ┃", " ╹   ╹  ╹ ╹  ╹ ╹  ┗━┛  ╹ ╹  ╹"} {
-		s = "  " + fit(logo[i], 20) + bold.Render(fit(s, 33)) + edgeS.Render("│")
-		if i == 1 {
-			s += faint.Render("   WhatsApp  Terminal  Client")
+	if m.headH() == 1 {
+		return []string{across(left)}
+	}
+	number, _, _ := strings.Cut(m.Me, "@")
+	about := []string{bold.Render("WhatsApp Terminal Client"), faint.Render("Versi " + m.Version), faint.Render("+" + number), faint.Render(thousands(m.total) + " pesan tersimpan")}
+	logo := make([]string, 5)
+	if m.w >= 116 {
+		for i, s := range art("logo", 30, 5, m.frame) {
+			logo[i] = fit(s, 32)
 		}
-		out = append(out, s)
+	}
+	out := []string{across(" " + logo[0])}
+	for i, s := range art("judul", titleW, 4, m.frame) {
+		out = append(out, " "+logo[i+1]+fit(s, titleW+2)+edgeS.Render("│  ")+about[i])
 	}
 	half := (m.w - 7) / 2
-	return append(out, " "+edgeS.Render(strings.Repeat("─", half)+"╴")+bold.Render("✦")+edgeS.Render("╶"+strings.Repeat("─", m.w-half-5)))
+	leftBar, rightBar := half, m.w-half-5
+	if half >= 12 {
+		// Tandai posisi tiang utama di bawahnya agar balok judul tampak benar-benar disangga.
+		leftRule := accent.Render("╤") + accent2.Render("✦") + edgeS.Render(strings.Repeat("═", half-3)) + accent.Render("╤")
+		rightRule := accent.Render("╤") + edgeS.Render(strings.Repeat("═", rightBar-3)) + accent2.Render("✦") + accent.Render("╤")
+		return append(out, " "+leftRule+accent.Render("╡")+bold.Render("✦")+accent.Render("╞")+rightRule)
+	}
+	return append(out, " "+edgeS.Render(strings.Repeat("═", leftBar))+accent.Render("╡")+bold.Render("✦")+accent.Render("╞")+edgeS.Render(strings.Repeat("═", rightBar)))
+}
+
+// thousands menulis 20346 sebagai 20.346.
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "." + s[i:]
+	}
+	return s
 }
 
 func (m *model) viewFoot() []string {
 	help := map[focus]string{
 		onList:  "↑↓ pilih  Enter buka  Tab halaman  c kontak  / cari  s setelan  q keluar",
-		onChat:  "i tulis  f file  ↑↓ pilih  m menu  d detail  / cari  Esc daftar  q keluar",
-		onInput: "Enter kirim  Shift+Enter baris baru  Ctrl+O file  Esc selesai",
+		onChat:  "i tulis  f file  a lampirkan  ↑↓ pilih  m menu  d detail  / cari  Esc daftar  q keluar",
+		onInput: "Enter kirim  Shift+Enter baris baru  Ctrl+O file  Ctrl+V gambar  Esc selesai",
 		onQuery: "Enter cari  Esc batal",
 		onHits:  "↑↓ pilih  Enter buka  / cari lagi  Esc tutup",
 		onAbout: "↑↓ pilih  Enter buka  m menu  Esc tutup",
 	}[m.focus]
-	if m.focus == onChat && m.isStory() {
-		if help = "←→ pindah  Spasi jeda  m menu  Esc tutup"; m.canWrite() {
+	if m.focus == onChat && (m.isStory() || m.isChannel()) {
+		if m.isChannel() {
+			help = "↑↓ pilih  m menu  d detail  / cari  Esc daftar  q keluar"
+		} else if help = "←→ pindah  Spasi jeda  m menu  Esc tutup"; m.canWrite() {
 			help = "i tulis  f file  " + help
+		}
+	}
+	if a := m.about; m.focus == onAbout && a.page != "" {
+		if help = "↑↓ pilih  Enter ubah  Esc kembali"; a.page == rowPilih {
+			help = "↑↓ pilih  Spasi centang  / cari  Esc batal"
 		}
 	}
 	if m.asking() {
@@ -259,8 +337,10 @@ func (m *model) viewFoot() []string {
 	if ansi.StringWidth(left)+ansi.StringWidth(right)+2 <= inner {
 		left = fit(left, inner-ansi.StringWidth(right)) + right
 	}
-	bar := edgeS.Render("│")
-	return []string{edgeS.Render("╭" + strings.Repeat("─", m.w-2) + "╮"), bar + " " + fit(left, inner) + " " + bar, edgeS.Render("╰" + strings.Repeat("─", m.w-2) + "╯")}
+	edgeLine := func(l, cap, r string) string {
+		return accent.Render(l) + beam(m.w-2, cap) + accent.Render(r)
+	}
+	return []string{edgeLine("╔", "╤", "╗"), accent2.Render("║") + " " + fit(left, inner) + " " + accent2.Render("║"), edgeLine("╚", "╧", "╝")}
 }
 
 // viewBody menyusun menu, daftar, dan isi chat berdampingan di dalam bingkai.
@@ -273,20 +353,22 @@ func (m *model) viewBody() []string {
 	if m.wide() || m.focus != onList {
 		cols, widths = append(cols, m.viewPane()), append(widths, m.paneW())
 	}
-	bar := edgeS.Render("│")
-	rule := func(left, mid, right string) string {
+	rule := func(left, mid, cap, right string) string {
 		var parts []string
 		for _, w := range widths {
-			parts = append(parts, strings.Repeat("─", w))
+			parts = append(parts, beam(w, cap))
 		}
-		return edgeS.Render(left + strings.Join(parts, mid) + right)
+		return accent2.Render(left) + strings.Join(parts, accent2.Render(mid)) + accent2.Render(right)
 	}
+	totalH := m.h - 1
 	var out []string
-	for y := range m.h - 1 {
+	for y := range totalH {
+		innerBar := pillar(y, totalH, "║")
+		edgeBar := pillar(y, totalH, "║")
 		s := ""
 		for i, c := range cols {
 			if i > 0 {
-				s += bar
+				s += innerBar
 			}
 			s += fit(c[y], widths[i])
 		}
@@ -294,14 +376,14 @@ func (m *model) viewBody() []string {
 			out = append(out, s)
 			continue
 		}
-		if out = append(out, bar+s+bar); y == 0 {
-			out = append(out, rule("├", "┼", "┤"))
+		if out = append(out, edgeBar+s+edgeBar); y == 0 {
+			out = append(out, rule("╠", "╬", "╪", "╣"))
 		}
 	}
 	if !m.framed() {
 		return out
 	}
-	out = append([]string{rule("╭", "┬", "╮")}, append(out, rule("╰", "┴", "╯"))...)
+	out = append([]string{rule("╔", "╦", "╤", "╗")}, append(out, rule("╚", "╩", "╧", "╝"))...)
 	if m.railW() > 0 {
 		moving, still := m.viewRail(len(out), m.frame), m.viewRail(len(out), 0)
 		for i, s := range out {
@@ -346,12 +428,15 @@ func (m *model) viewRail(h, frame int) []string {
 	if free := m.artH(); free > 0 {
 		copy(in[len(in)-free:], art("awan", w, free, frame))
 	}
-	bar := edgeS.Render("│")
-	out := []string{edgeS.Render("╭" + strings.Repeat("─", w) + "╮")}
-	for _, s := range in {
+	railRule := func(l, cap, r string) string {
+		return accent2.Render(l) + beam(w, cap) + accent2.Render(r)
+	}
+	out := []string{railRule("╔", "╤", "╗")}
+	for y, s := range in {
+		bar := pillar(y, len(in), "║")
 		out = append(out, bar+fit(s, w)+bar)
 	}
-	return append(out, edgeS.Render("╰"+strings.Repeat("─", w)+"╯"))
+	return append(out, railRule("╚", "╧", "╝"))
 }
 
 func (m *model) viewList(w int) []string {
@@ -368,8 +453,18 @@ func (m *model) viewList(w int) []string {
 	}
 	n := fmt.Sprintf("✦ %d ", len(m.rows))
 	out[0] = fit(" "+bold.Render(title), max(0, w-ansi.StringWidth(n))) + faint.Render(n)
-	if len(m.rows) == 0 && len(out) > 2 {
-		out[2] = faint.Render("  Belum ada isinya")
+	if m.listHeadH() > 0 && len(out) > 1 {
+		icon := m.glyph("\uf002", "/")
+		inner := max(1, w-2)
+		if m.listFilter != "" {
+			bar := fit(" "+accent2.Render(icon)+" "+bold.Render(m.listFilter), max(0, inner-2)) + faint.Render("× ")
+			out[1] = " " + onto(shadeBack, bar)
+		} else {
+			out[1] = " " + onto(shadeBack, fit(" "+faint.Render(icon+" Cari chat atau pesan..."), inner))
+		}
+	}
+	if len(m.rows) == 0 && len(out) > 2+m.listHeadH() {
+		out[2+m.listHeadH()] = faint.Render("  Belum ada isinya")
 	}
 	per := m.pitch()
 	for i := 0; i < m.listN() && m.listTop+i < len(m.rows); i++ {
@@ -425,7 +520,7 @@ func (m *model) tallRow(r row, w int, on bool) (top, bottom string) {
 	if on {
 		base = base.Background(cShade)
 	}
-	mark, tile := " ", lipgloss.NewStyle().Background(cTile).Foreground(cBright)
+	mark := " "
 	if r.id == m.cur && m.focus == onList {
 		mark = "▌"
 	}
@@ -437,10 +532,10 @@ func (m *model) tallRow(r row, w int, on bool) (top, bottom string) {
 	if r.unread > 0 {
 		s := fmt.Sprintf(" %d ", r.unread)
 		if m.vscode {
-			count = badge.Render(s)
+			count = unreadB.Render(s)
 		} else { // ujung bulatnya dari Nerd Font
 			s = strings.TrimSpace(s)
-			count = base.Foreground(cBadge).Render("\ue0b6") + badge.Render(s) + base.Foreground(cBadge).Render("\ue0b4")
+			count = base.Foreground(cOnline).Render("\ue0b6") + unreadB.Render(s) + base.Foreground(cOnline).Render("\ue0b4")
 			s = " " + s + " "
 		}
 		cw = len(s)
@@ -448,10 +543,7 @@ func (m *model) tallRow(r row, w int, on bool) (top, bottom string) {
 	room := max(0, w-8)
 	rw := ansi.StringWidth(r.right())
 	mk := base.Foreground(cAccent).Render(mark)
-	left, under := tile.Render(m.initials(r)), base.Foreground(cTile).Render("▀▀▀▀")
-	if r.face != "" && m.showFaces() { // fotonya digambar di sini, lihat pictures
-		left, under = base.Render("    "), base.Render("    ")
-	}
+	left, under := m.badge(r, base)
 	top = mk + left + name.Render("  "+fit(r.name, max(0, room-rw-1))) + text.Render(" "+r.right()+" ")
 	bottom = mk + under + text.Render("  "+fit(r.text, max(0, room-cw-1))+" ") + count + base.Render(" ")
 	return top, bottom
@@ -459,12 +551,11 @@ func (m *model) tallRow(r row, w int, on bool) (top, bottom string) {
 
 // initials adalah pengganti foto profil, selalu empat kolom.
 func (m *model) initials(r row) string {
-	i := slices.IndexFunc(pages, func(p section) bool { return p.id == rowSetelan })
 	switch {
 	case r.id == rowArsip:
-		return " " + m.icon(archive) + "  "
-	case slices.Contains([]string{rowSeen, rowReceipts, rowName, rowInfo, rowPhoto}, r.id):
-		return " " + m.icon(pages[i]) + "  "
+		return "  " + m.icon(archive) + " "
+	case r.id == rowPrivasi:
+		return "  " + m.icon(lock) + " "
 	case strings.HasPrefix(r.name, "+"):
 		return " #  "
 	}
@@ -479,7 +570,7 @@ func (m *model) initials(r row) string {
 	return fit(" "+cmp.Or(s, "#"), 4)
 }
 
-// viewEmpty mengisi sisi kanan selama belum ada chat yang dibuka.
+// viewEmpty menampilkan welcome dashboard dengan wallpaper kompas lembut selama belum ada chat yang dibuka.
 func (m *model) viewEmpty(out []string) {
 	w := m.paneW()
 	var pic []string
@@ -487,7 +578,11 @@ func (m *model) viewEmpty(out []string) {
 	if size > 0 {
 		pic = art("kompas", size, size*18/65, m.frame)
 	}
-	y := max(0, (len(out)-len(pic)-3)/2)
+	extra := 4
+	if len(out) < len(pic)+7 {
+		extra = 2
+	}
+	y := max(0, (len(out)-len(pic)-extra)/2)
 	put := func(s string, sw int) {
 		if y < len(out) {
 			out[y] = strings.Repeat(" ", max(0, (w-sw)/2)) + s
@@ -498,9 +593,22 @@ func (m *model) viewEmpty(out []string) {
 		put(s, size)
 	}
 	y++
+	if extra >= 4 {
+		welcome := "Selamat datang di Tianshi"
+		put(bold.Render(welcome), len(welcome))
+	}
 	text := "Pilih chat untuk mulai ngobrol..."
-	put(text, len(text))
-	put(edgeS.Render("─────────╴")+bold.Render("✦")+edgeS.Render("╶─────────"), 21)
+	put(faint.Render(text), len(text))
+	put(edgeS.Render("═════════")+accent.Render("╡")+bold.Render("✦")+accent.Render("╞")+edgeS.Render("═════════"), 21)
+	if extra >= 4 && y+1 < len(out) {
+		chats, contacts, groups := m.stats()
+		summary := fmt.Sprintf("%d chat  •  %d kontak  •  %d grup", chats, contacts, groups)
+		put(faint.Render(summary), ansi.StringWidth(summary))
+		hints := "[ / ] cari   [ c ] kontak   [ s ] setelan"
+		if ansi.StringWidth(hints) <= w-2 {
+			put(faint.Render(hints), ansi.StringWidth(hints))
+		}
+	}
 }
 
 // --- isi daftar
@@ -511,7 +619,7 @@ func (m *model) preview(c store.Chat) string {
 	if x.ID == "" {
 		return ""
 	}
-	s := oneLine(book.Body(x))
+	s := m.brief(x)
 	if x.FromMe {
 		return "Gw: " + s
 	}
@@ -520,20 +628,6 @@ func (m *model) preview(c store.Chat) string {
 		return who + ": " + s
 	}
 	return s
-}
-
-func (m *model) seenRow() row {
-	if m.Seen {
-		return row{id: rowSeen, name: "Kalau gw lihat: ketahuan", text: "orang tahu gw melihat"}
-	}
-	return row{id: rowSeen, name: "Kalau gw lihat: diam-diam", text: "orang tidak tahu"}
-}
-
-func (m *model) receiptsRow() row {
-	if m.Receipts {
-		return row{id: rowReceipts, name: "Centang biru: nyala", text: "orang tahu gw sudah baca"}
-	}
-	return row{id: rowReceipts, name: "Centang biru: mati", text: "orang tidak tahu"}
 }
 
 // contacts mengembalikan kontak tersimpan, urut nama. "~" berarti namanya buatan orangnya sendiri, bukan kontak.
@@ -563,25 +657,24 @@ func (m *model) goTo(id string, leaving bool) tea.Cmd {
 	switch {
 	case id == rowKeluar:
 		return m.quit(leaving)
-	case id == rowTentang:
-		n, err := m.DB.CountMessages()
-		if err != nil {
-			m.fail(err)
-			return nil
-		}
-		number, _, _ := strings.Cut(m.Me, "@")
-		m.show(m.listX()+1, m.sy(1), 0, item{label: "Tianshi v" + m.Version}, item{label: "Client WhatsApp untuk terminal"},
-			item{label: "Nomor   +" + number}, item{label: fmt.Sprintf("Isi     %d pesan tersimpan", n)})
-		m.popup.menu = false
 	case id == rowStatus && m.forward.ID != "":
 		m.notice = "Pesan tidak bisa diteruskan ke status"
+	case id == rowChannel && m.forward.ID != "":
+		m.notice = "Pesan tidak bisa diteruskan ke channel"
 	default:
 		m.input.Blur()
 		m.closePrompt()
 		m.focus = onList
 		m.setFolder(id)
+		if id == rowChannel && m.SyncChannels != nil && m.online {
+			return func() tea.Msg { return doneMsg{err: m.SyncChannels()} }
+		}
 		if id == rowSetelan {
-			return m.loadSelf()
+			cmd := m.peek()
+			if m.about != nil && m.about.page == rowProfil { // halamannya sudah memuat profilnya
+				return cmd
+			}
+			return tea.Batch(cmd, m.loadSelf())
 		}
 	}
 	return nil
@@ -591,7 +684,7 @@ func (m *model) goTo(id string, leaving bool) tea.Cmd {
 func (m *model) turn(n int) tea.Cmd {
 	at := slices.IndexFunc(pages, func(p section) bool { return p.id == m.page() })
 	at = (at + n + folders) % folders
-	if pages[at].id == rowStatus && m.forward.ID != "" {
+	if (pages[at].id == rowStatus || pages[at].id == rowChannel) && m.forward.ID != "" {
 		at = (at + n + folders) % folders
 	}
 	return m.goTo(pages[at].id, false)

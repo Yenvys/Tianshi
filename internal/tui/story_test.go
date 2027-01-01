@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,7 @@ func TestDaftarStatus(t *testing.T) {
 	f.DB.SetUnread(store.Story+ani, 0)
 	f.do(reloadMsg{})
 	f.click("Status", tea.MouseLeft)
-	if got := fmt.Sprint(f.rows[0].id == store.Story+gw, f.rows[1].face, f.rows[1].ring, f.rows[1].unread, f.rows[2].face, f.rows[2].unread, f.rows[3].id); got != fmt.Sprint(true, budi, 2, 2, ani, 0, rowSeen) {
+	if got := fmt.Sprint(f.rows[0].id == store.Story+gw, f.rows[1].face, f.rows[1].ring, f.rows[1].unread, f.rows[2].face, f.rows[2].unread, f.rows[3].id); got != fmt.Sprint(true, budi, 2, 2, ani, 0, rowPrivasi) {
 		t.Fatalf("urutan: sendiri, belum dilihat, sudah dilihat, lalu setelan. Dapat %s", got)
 	}
 }
@@ -144,13 +145,9 @@ func TestDaftarStatus(t *testing.T) {
 func TestLihatStatusDiamDiam(t *testing.T) {
 	f := withStories(t)
 	f.click("Status", tea.MouseLeft)
-	f.err = errors.New("disk penuh")
-	f.click("Kalau gw lihat: ketahuan", tea.MouseLeft)
-	f.want("gagal disimpan", true, "Kalau gw lihat: ketahuan", "disk penuh")
-	f.err = nil
-	f.click("Kalau gw lihat: ketahuan", tea.MouseLeft)
-	f.want("dimatikan", true, "Kalau gw lihat: diam-diam")
-	f.wantDid("seen false", "seen false")
+	f.click("Privasi status", tea.MouseLeft)
+	f.click("Lihat status diam-diam", tea.MouseLeft)
+	f.wantDid("seen false")
 	f.click("Budi", tea.MouseLeft)
 	if fmt.Sprint(f.quiet) != "["+store.Story+budi+"]" {
 		t.Fatalf("diam-diam = %v", f.quiet)
@@ -161,6 +158,47 @@ func TestLihatStatusDiamDiam(t *testing.T) {
 	if len(f.quiet) != 1 || f.read[len(f.read)-1] != grup {
 		t.Fatalf("read = %v, diam-diam = %v", f.read, f.quiet)
 	}
+}
+
+func TestSiapaYangBisaMelihatStatus(t *testing.T) {
+	names := map[string]string{budi: "Budi", ani: "Ani", gw: "Gw", "62833@s.whatsapp.net": "~Orang Lain"}
+	f := start(t, 120, 45)
+	f.Names = func() (map[string]string, error) { return maps.Clone(names), nil }
+	f.audience = store.Audience{Mode: store.AudienceExcept, List: []string{ani}}
+	f.do(reloadMsg{})
+	f.click("Status", tea.MouseLeft)
+	f.click("Privasi status", tea.MouseLeft)
+	f.want("yang sekarang", true, "● Semua kontak kecuali", "1 orang", "○ Cuma orang tertentu")
+
+	f.tap("Cuma orang tertentu")
+	f.want("kontak tersimpan saja, tanpa diri sendiri", true, "0 dipilih", "○ Ani", "○ Budi")
+	f.want("kontak tersimpan saja, tanpa diri sendiri", false, "○ Gw", "Orang Lain")
+	f.tap("Simpan")
+	f.want("kosong", true, "Pilih minimal satu orang")
+	f.wantDid()
+	f.keys("/")
+	f.want("pencarian di halaman ini", true, "Cari kontak:")
+	f.keys("bud", "enter")
+	f.want("tersaring", true, "○ Budi")
+	f.want("tersaring", false, "○ Ani")
+	f.tap("○ Budi")
+	f.want("dipilih", true, "● Budi", "1 dipilih")
+	f.err = errors.New("ditolak server")
+	f.tap("Simpan")
+	f.want("gagal: pilihannya tidak hilang", true, "ditolak server", "● Budi")
+	f.err = nil
+	f.tap("Simpan")
+	f.wantDid(fmt.Sprint("audience ", f.audience), fmt.Sprint("audience ", store.Audience{Mode: store.AudienceOnly, List: []string{budi}}))
+	f.want("kembali ke privasi", true, "● Cuma orang tertentu", "1 orang")
+
+	// Membuka untuk semua kontak ditanya dulu.
+	f.tap("○ Semua kontak ")
+	f.keys("enter")
+	f.wantDid()
+	f.tap("○ Semua kontak ")
+	f.click("Ya, semua kontak bisa melihat", tea.MouseLeft)
+	f.wantDid(fmt.Sprint("audience ", store.Audience{Mode: store.AudienceAll}))
+	f.want("berubah", true, "● Semua kontak ")
 }
 
 func TestStatusOrangCumaBisaDilihat(t *testing.T) {

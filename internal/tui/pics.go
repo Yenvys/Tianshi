@@ -102,6 +102,11 @@ func (m *model) picFor(x store.Message, cols, rows int) *pic {
 	}
 	if x.Kind == "sticker" {
 		cols, rows = min(cols, 16), min(rows, 8)
+	} else if p.Round {
+		cols, rows = min(cols, 20), min(rows, 10)
+	}
+	if p.Round {
+		p.W, p.H = 1, 1
 	}
 	if cols, rows = m.fitBox(p.Media, x.Kind, cols, rows); cols != p.cols || rows != p.rows {
 		p.cols, p.rows, p.shot = cols, rows, shot{}
@@ -137,7 +142,11 @@ func (m *model) load() tea.Cmd {
 		if p.empty() {
 			info, _ := m.Media(x.Chat, x.ID)
 			w, h := m.pixels(p.cols, p.rows)
-			p.shot = develop(fog(x.ID, info.Thumb, w, h), p.rows, w, h, m.textual())
+			img := fog(x.ID, info.Thumb, w, h)
+			if p.Round {
+				img = round(img)
+			}
+			p.shot = develop(img, p.rows, w, h, m.textual())
 		}
 		if p.state == waiting && p.auto() && m.loading < maxLoads && m.online {
 			cmds = append(cmds, m.loadPic(p, x))
@@ -157,14 +166,19 @@ func (m *model) load() tea.Cmd {
 func (m *model) loadPic(p *pic, x store.Message) tea.Cmd {
 	p.state = loading
 	m.loading++
-	ctx, cols, rows, text, fetch, frames := m.picCtx, p.cols, p.rows, m.textual(), m.Fetch, m.frames
+	ctx, cols, rows, text, isRound, fetch, frames := m.picCtx, p.cols, p.rows, m.textual(), p.Round, m.Fetch, m.frames
 	w, h := m.pixels(cols, rows)
 	out := make(chan picMsg, 1)
 	m.loaders.Go(func() {
 		r := picMsg{p: p, cols: cols, rows: rows}
 		path, err := fetch(ctx, x.Chat, x.ID, false)
 		if err == nil {
-			err = frames(ctx, path, 0, w, h, func(img *image.NRGBA) { r.shot = develop(img, rows, w, h, text) })
+			err = frames(ctx, path, 0, w, h, func(img *image.NRGBA) {
+				if isRound {
+					img = round(img)
+				}
+				r.shot = develop(img, rows, w, h, text)
+			})
 		}
 		r.err = err
 		out <- r
@@ -203,9 +217,20 @@ func (p *pic) caption() string {
 	}
 	switch {
 	case p.kind == "audio":
-		return "▶ Pesan suara" + length
+		label := "▶ Audio"
+		if p.Voice {
+			label = "▶ Pesan suara"
+		}
+		if w := waveBars(p.Wave, 18); w != "" {
+			label += " " + w
+		}
+		return label + length
 	case p.state == lost:
 		return "Gagal dimuat, klik untuk coba lagi"
+	case p.kind == "video" && p.Round && !p.auto():
+		return fmt.Sprintf("◯ Catatan video%s  %d MB, klik untuk memutar", length, p.Size>>20)
+	case p.kind == "video" && p.Round:
+		return "◯ Catatan video" + length
 	case p.kind == "video" && !p.auto():
 		return fmt.Sprintf("▶%s  %d MB, klik untuk memutar", length, p.Size>>20)
 	case p.kind == "video":

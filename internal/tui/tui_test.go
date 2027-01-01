@@ -36,6 +36,8 @@ type fake struct {
 	seen   []string // sampai pesan mana ditandai dibaca
 	faces  []string // foto profil yang diminta
 	ticks  int      // berapa kali detak berikutnya dipesan
+
+	audience store.Audience // siapa yang bisa melihat status kita, menurut server
 }
 
 func start(t *testing.T, w, h int) *fake {
@@ -63,10 +65,24 @@ func start(t *testing.T, w, h int) *fake {
 	db.SetName(grup, "Keluarga")
 	db.SetArchived(ani, true)
 
-	f := &fake{t: t}
+	f := &fake{t: t, audience: store.Audience{Mode: store.AudienceAll}}
 	f.model, err = newModel(Backend{
 		DB:    db,
 		Names: func() (map[string]string, error) { return map[string]string{budi: "Budi", ani: "~Ani", gw: "Gw"}, nil },
+		Alias: func(user string) string {
+			if user == "777000" {
+				return ani
+			}
+			return user + "@lid"
+		},
+		Audience: func() (store.Audience, error) { return f.audience, f.err },
+		SetAudience: func(a store.Audience) error {
+			f.did = append(f.did, fmt.Sprint("audience ", a))
+			if f.err == nil {
+				f.audience = a
+			}
+			return f.err
+		},
 		Send: func(chat, text, reply string) error {
 			f.sent = append(f.sent, chat+"|"+text+"|"+reply)
 			return f.err
@@ -169,7 +185,7 @@ func (f *fake) run(cmd tea.Cmd) {
 		for _, c := range m {
 			f.run(c)
 		}
-	case sentMsg, markedMsg, doneMsg, playMsg, pickedMsg, aboutMsg, picMsg, faceMsg, photoMsg, selfMsg, photoPickedMsg:
+	case sentMsg, markedMsg, doneMsg, playMsg, pickedMsg, aboutMsg, picMsg, faceMsg, photoMsg, selfMsg, audienceMsg, photoPickedMsg:
 		f.do(m)
 	case tea.RawMsg:
 		f.raw = append(f.raw, fmt.Sprint(m.Msg))
@@ -439,7 +455,7 @@ func TestSalinDanKutipan(t *testing.T) {
 	f.DB.Save(store.Message{Chat: budi, Sender: budi, ID: "Q", TS: time.Now().Unix(), Kind: "text", Text: "*tebal*\nbaris dua", QuotedID: "B3"})
 	f.do(reloadMsg{})
 	f.click("Budi", tea.MouseLeft)
-	f.want("kutipan dari luar halaman yang dimuat", true, "┃ Budi: pesan ke-3")
+	f.want("kutipan dari luar halaman yang dimuat", true, "▎Budi", "▎pesan ke-3")
 	f.keys("k", "m", "j", "j", "enter")
 	if copied != "*tebal*\nbaris dua" {
 		t.Fatalf("tersalin %q", copied)
@@ -710,7 +726,7 @@ func TestGelembungKiriKanan(t *testing.T) {
 	if left > f.paneX()+3 || right < f.paneX()+f.paneW()/2 {
 		t.Fatalf("orang lain di kolom %d, gw di kolom %d\n%s", left, right, f.screen())
 	}
-	line := strings.TrimRight(ansi.Cut(strings.Split(f.screen(), "\n")[y], f.paneX(), f.paneX()+f.paneW()), " ")
+	line := strings.TrimRight(ansi.Cut(strings.Split(f.screen(), "\n")[y], f.paneX(), f.paneX()+f.paneW()), " ▘") // ▘ ekornya
 	if !strings.HasSuffix(line, "✓✓") || ansi.StringWidth(line) < f.paneW()-4 {
 		t.Fatalf("centangnya tidak di ujung kanan: %q", line)
 	}
@@ -734,5 +750,45 @@ func TestSalinBeberapaGelembung(t *testing.T) {
 	f.do(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if copied != "pesan ke-247\npesan ke-248\npesan ke-249" {
 		t.Fatalf("tersalin %q", copied) // jam dan jarak antargelembung tidak ikut
+	}
+}
+
+// Ujung gelembung dibulatkan dengan setengah baris di atas dan bawahnya, kecuali di layar pendek.
+func TestUjungGelembung(t *testing.T) {
+	for _, tc := range []struct {
+		h     int
+		round bool
+	}{{40, true}, {20, false}} {
+		f := start(t, 120, tc.h)
+		f.click("Budi", tea.MouseLeft)
+		x, y := f.atPane("pesan ke-248")
+		lines := strings.Split(f.screen(), "\n")
+		above, below := ansi.Cut(lines[y-1], x, x+5), ansi.Cut(lines[y+1], x, x+5)
+		if (above == "▄▄▄▄▄" && below == "▀▀▀▀▀") != tc.round {
+			t.Errorf("tinggi %d: atas %q bawah %q\n%s", tc.h, above, below, f.screen())
+		}
+		f.do(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		f.do(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+		if s := strings.Split(f.screen(), "\n")[y]; ansi.Cut(s, x-2, x-1) != "▐" {
+			t.Errorf("tinggi %d: yang dipilih tidak ditandai: %q", tc.h, s)
+		}
+	}
+}
+
+func TestTagJadiNama(t *testing.T) {
+	f := start(t, 120, 40)
+	copied := ""
+	f.copy = func(s string) error { copied = s; return nil }
+	f.DB.Save(store.Message{Chat: grup, Sender: ani, ID: "T", TS: time.Now().Unix(), Kind: "text", Text: "@62811 sama @777000 jangan lupa"})
+	f.do(reloadMsg{})
+	f.want("di daftar", true, "~Ani: @Budi sama")
+	f.click("Keluarga", tea.MouseLeft)
+	f.atPane("@Budi sama @~Ani jangan lupa")
+	if !strings.Contains(f.View().Content, tagS.Render("@Budi")) {
+		t.Fatal("tagnya tidak berwarna")
+	}
+	f.menu("jangan lupa", "Salin")
+	if copied != "@Budi sama @~Ani jangan lupa" {
+		t.Fatalf("tersalin %q", copied)
 	}
 }

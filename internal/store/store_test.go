@@ -222,10 +222,10 @@ func TestRetextSekaliSaja(t *testing.T) {
 	m.Kind, m.Media = "other", []byte("Menu utama")
 	must(t, db.Save(m))
 	calls := 0
-	fn := func(b []byte) string { calls++; return string(b) }
+	fn := func(b []byte) (string, string) { calls++; return "menu", string(b) }
 	must(t, db.Retext(fn))
 	must(t, db.Retext(fn))
-	if calls != 1 || count(t, db, match, "menu") != 1 {
+	if calls != 1 || count(t, db, match, "menu") != 1 || count(t, db, `SELECT count(*) FROM messages WHERE kind = 'menu'`) != 1 {
 		t.Fatalf("dipanggil %d kali, hasil cari %d", calls, count(t, db, match, "menu"))
 	}
 }
@@ -234,7 +234,7 @@ func TestMigrasiDariVersi1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "messages.db")
 	db := open(t, path)
 	must(t, db.Save(msg("A", "lama")))
-	_, err := db.Exec(`DROP TABLE reactions; ALTER TABLE messages DROP COLUMN starred; ALTER TABLE messages DROP COLUMN pinned_until;
+	_, err := db.Exec(`DROP TABLE reactions; DROP TABLE votes; DROP INDEX messages_pinned; ALTER TABLE messages DROP COLUMN starred; ALTER TABLE messages DROP COLUMN pinned_until;
 		DROP INDEX messages_id; ALTER TABLE messages DROP COLUMN addr; PRAGMA user_version = 1`)
 	must(t, err)
 	must(t, db.Close())
@@ -434,5 +434,96 @@ func TestJumlahStatusDanSisanya(t *testing.T) {
 	}
 	if got, err := db.Stories(); err != nil || len(got) != 1 || got[0].Count != 4 || got[0].Unread != 1 {
 		t.Fatalf("Stories = %+v, %v", got, err)
+	}
+}
+
+func TestSematanDiSatuChat(t *testing.T) {
+	db := temp(t)
+	now := time.Now().Unix()
+	for i, until := range []int64{now + 100, 0, now - 1, now + 900, now + 500} {
+		m := msg(string(rune('A'+i)), "isi")
+		m.TS = now + int64(i)
+		must(t, db.Save(m))
+		must(t, db.Pin(m.Chat, m.ID, until))
+	}
+	other := msg("X", "chat lain")
+	other.Chat = "lain@g.us"
+	must(t, db.Save(other))
+	must(t, db.Pin(other.Chat, "X", now+100))
+	pins, err := db.Pins(msg("", "").Chat)
+	must(t, err)
+	got := ""
+	for _, m := range pins {
+		got += m.ID
+	}
+	if got != "EDA" { // yang terbaru di atas, tanpa yang sudah lewat waktunya
+		t.Fatalf("sematan %q", got)
+	}
+}
+
+func TestSuaraPolling(t *testing.T) {
+	db := temp(t)
+	p := msg("P", "Makan apa?\nNasi\nMie")
+	p.Kind = "poll"
+	must(t, db.Save(p))
+	must(t, db.Vote(p.Chat, Reaction{ID: "P", Sender: "a", Emoji: "0", TS: 5}))
+	must(t, db.Vote(p.Chat, Reaction{ID: "P", Sender: "b", Emoji: "0 1", TS: 6}))
+	must(t, db.Vote(p.Chat, Reaction{ID: "P", Sender: "a", Emoji: "1", TS: 9}))
+	must(t, db.Vote(p.Chat, Reaction{ID: "P", Sender: "a", Emoji: "0", TS: 7})) // datang terlambat
+	must(t, db.Vote(p.Chat, Reaction{ID: "P", Sender: "c", Emoji: "", TS: 8}))
+	votes, err := db.Votes(p.Chat, "P")
+	must(t, err)
+	if len(votes) != 2 || votes[0].Sender != "b" || votes[0].Emoji != "0 1" || votes[1].Sender != "a" || votes[1].Emoji != "1" {
+		t.Fatalf("suara %+v", votes)
+	}
+	must(t, db.MergeJID("a", "z"))
+	if n := count(t, db, `SELECT count(*) FROM votes WHERE sender_jid = 'z'`); n != 1 {
+		t.Fatalf("suara setelah digabung: %d", n)
+	}
+	must(t, db.Delete(p.Chat, "P"))
+	if n := count(t, db, `SELECT count(*) FROM votes`); n != 0 {
+		t.Fatalf("%d suara tertinggal", n)
+	}
+}
+
+func TestChannelTerpisah(t *testing.T) {
+	db := temp(t)
+	const berita, musik = "1@newsletter", "2@newsletter"
+	now := time.Now().Unix()
+	must(t, db.Save(msg("A", "chat biasa")))
+	must(t, db.SetChannels(map[string]string{berita: "Berita", musik: "Musik"}))
+	for i := range keepPosts + 20 {
+		must(t, db.Save(Message{Chat: berita, Sender: berita, ID: fmt.Sprint("N", i), TS: now + int64(i), Kind: "text", Text: "kabar"}))
+	}
+	chats, err := db.Chats()
+	must(t, err)
+	if len(chats) != 1 {
+		t.Fatalf("channel ikut di daftar chat: %+v", chats)
+	}
+	channels, err := db.Channels()
+	must(t, err)
+	if len(channels) != 2 || channels[0].Name != "Berita" || channels[0].Last.Text != "kabar" || channels[0].Unread != keepPosts || channels[1].Name != "Musik" {
+		t.Fatalf("daftar channel %+v", channels)
+	}
+	if n := count(t, db, `SELECT count(*) FROM messages WHERE chat_jid = ?`, berita); n != keepPosts {
+		t.Fatalf("%d kiriman tersimpan", n)
+	}
+	if n := count(t, db, `SELECT count(*) FROM messages WHERE chat_jid = ? AND id = 'N0'`, berita); n != 0 {
+		t.Fatal("yang dibuang harusnya yang paling lama")
+	}
+	if n, _ := db.CountMessages(); n != 1 {
+		t.Fatalf("terhitung %d pesan", n)
+	}
+	if hits, _ := db.Search("kabar", "", 10); len(hits) != 0 {
+		t.Fatal("channel ikut di hasil pencarian")
+	}
+	must(t, db.SetChannels(map[string]string{musik: "Musik Baru"})) // berhenti diikuti
+	channels, err = db.Channels()
+	must(t, err)
+	if len(channels) != 1 || channels[0].Name != "Musik Baru" {
+		t.Fatalf("setelah berhenti mengikuti %+v", channels)
+	}
+	if n := count(t, db, `SELECT count(*) FROM messages`); n != 1 {
+		t.Fatalf("%d pesan tersisa", n)
 	}
 }

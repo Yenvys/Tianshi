@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -14,7 +15,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const version = 3
+const version = 4
 
 // upgrades[n] menaikkan database versi n ke n+1.
 var upgrades = map[int]string{
@@ -26,12 +27,22 @@ var upgrades = map[int]string{
 			chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, sender_jid TEXT NOT NULL, emoji TEXT NOT NULL, ts INTEGER NOT NULL,
 			PRIMARY KEY (chat_jid, msg_id, sender_jid)
 		) WITHOUT ROWID`,
+	3: `CREATE TABLE votes (
+			chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, sender_jid TEXT NOT NULL, choice TEXT NOT NULL, ts INTEGER NOT NULL,
+			PRIMARY KEY (chat_jid, msg_id, sender_jid)
+		) WITHOUT ROWID;
+		CREATE INDEX messages_pinned ON messages (chat_jid) WHERE pinned_until > 0`,
 }
 
 type DB struct{ *sql.DB }
 
 // Story di depan JID adalah "chat" berisi status orang itu. Hilang setelah 24 jam, dan tidak ikut di daftar chat dan pencarian.
 const Story = "status:"
+
+// Channel di belakang JID adalah channel yang kita ikuti. Juga tidak ikut di daftar chat dan pencarian.
+const Channel = "@newsletter"
+
+const keepPosts = 200 // kiriman yang disimpan per channel, karena channel berita bisa puluhan sehari
 
 type Chat struct {
 	JID           string
@@ -68,9 +79,15 @@ type Media struct {
 	W, H, Secs int
 	Size       int64
 	Thumb      []byte // JPEG kecil dari pengirimnya, sering kosong untuk pesan lama
+	Voice      bool   // rekaman dari WhatsApp, bukan file lagu
+	Wave       []byte // tinggi gelombang suaranya, 0 sampai 100
+	Round      bool   // video note, yang bentuknya bulat
+	Name       string // nama file dokumen
+	Pages      int
 }
 
 // Reaction adalah reaksi satu orang ke satu pesan. Emoji kosong berarti dicabut.
+// Suara di polling bentuknya sama, dengan Emoji berisi nomor pilihannya mulai dari 0, dipisah spasi.
 type Reaction struct {
 	ID, Sender, Emoji string
 	TS                int64 // milidetik
@@ -85,6 +102,18 @@ type About struct {
 	Members                  []Member // kosong untuk chat pribadi
 	Admin, CanRename, CanAdd bool     // yang boleh kita lakukan
 }
+
+// Audience adalah siapa yang bisa melihat status kita. Nilai Mode sama dengan yang dipakai server.
+type Audience struct {
+	Mode string
+	List []string // yang dikecualikan, atau yang boleh
+}
+
+const (
+	AudienceAll    = "contacts"
+	AudienceExcept = "blacklist"
+	AudienceOnly   = "whitelist"
+)
 
 type Member struct {
 	JID, Addr    string // Addr adalah alamat yang dipakai server di grup itu
@@ -184,8 +213,50 @@ func (db *DB) Save(m Message) error {
 		if m.FromMe {
 			q = `UPDATE chats SET unread = 0 WHERE jid = ?`
 		}
-		_, err = tx.Exec(q, m.Chat)
+		if _, err = tx.Exec(q, m.Chat); err != nil || !strings.HasSuffix(m.Chat, Channel) {
+			return err
+		}
+		if _, err = tx.Exec(`DELETE FROM messages WHERE rowid IN (SELECT rowid FROM messages WHERE chat_jid = ? ORDER BY ts DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+			m.Chat, keepPosts); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE chats SET unread = min(unread, ?) WHERE jid = ?`, keepPosts, m.Chat)
 		return err
+	})
+}
+
+// SetChannels mencatat nama channel yang diikuti, dan menghapus isi channel yang sudah tidak diikuti.
+func (db *DB) SetChannels(names map[string]string) error {
+	return db.tx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT jid FROM chats WHERE jid LIKE '%' || ?`, Channel)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var gone []string
+		for rows.Next() {
+			var jid string
+			if err := rows.Scan(&jid); err != nil {
+				return err
+			}
+			if _, ok := names[jid]; !ok {
+				gone = append(gone, jid)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, jid := range gone {
+			if _, err := tx.Exec(`DELETE FROM chats WHERE jid = ?`, jid); err != nil {
+				return err
+			}
+		}
+		for jid, name := range names {
+			if err := setName(tx, jid, name); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -213,15 +284,27 @@ func (db *DB) SaveHistory(c Chat, msgs []Message, reactions []Reaction) error {
 	})
 }
 
-func react(ex interface {
+// execer adalah database atau satu transaksi di dalamnya.
+type execer interface {
 	Exec(string, ...any) (sql.Result, error)
-}, chat string, r Reaction) error {
+}
+
+func react(ex execer, chat string, r Reaction) error {
 	_, err := ex.Exec(`INSERT INTO reactions VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts
 		WHERE excluded.ts >= ts`, chat, r.ID, r.Sender, r.Emoji, r.TS)
 	return err
 }
 
 func (db *DB) React(chat string, r Reaction) error { return react(db, chat, r) }
+
+// Vote mencatat pilihan terakhir satu orang di satu polling.
+func (db *DB) Vote(chat string, r Reaction) error { return vote(db, chat, r) }
+
+func vote(ex execer, chat string, r Reaction) error {
+	_, err := ex.Exec(`INSERT INTO votes VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET choice = excluded.choice, ts = excluded.ts
+		WHERE excluded.ts >= ts`, chat, r.ID, r.Sender, r.Emoji, r.TS)
+	return err
+}
 
 func (db *DB) Star(chat, id string, on bool) error {
 	_, err := db.Exec(`UPDATE messages SET starred = ? WHERE chat_jid = ? AND id = ?`, on, chat, id)
@@ -240,9 +323,18 @@ func (db *DB) Delete(chat, id string) error {
 		if _, err := tx.Exec(`DELETE FROM messages WHERE chat_jid = ? AND id = ?`, chat, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM reactions WHERE chat_jid = ? AND msg_id = ?`, chat, id)
-		return err
+		return forget(tx, chat, id)
 	})
+}
+
+// forget menghapus reaksi dan suara di pesan yang sudah tidak ada.
+func forget(tx *sql.Tx, chat, id string) error {
+	for _, table := range []string{"reactions", "votes"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE chat_jid = ? AND msg_id = ?`, chat, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Edit menimpa isi pesan. Hanya pengirim aslinya yang bisa.
@@ -263,8 +355,7 @@ func (db *DB) Revoke(chat, sender, id string) error {
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM reactions WHERE chat_jid = ? AND msg_id = ?`, chat, id)
-		return err
+		return forget(tx, chat, id)
 	})
 }
 
@@ -285,8 +376,10 @@ func (db *DB) SetPinned(chat string, on bool) error {
 	return err
 }
 
-func (db *DB) SetName(chat, name string) error {
-	_, err := db.Exec(`INSERT INTO chats (jid, name) VALUES (?, ?) ON CONFLICT (jid) DO UPDATE SET name = excluded.name`, chat, name)
+func (db *DB) SetName(chat, name string) error { return setName(db, chat, name) }
+
+func setName(ex execer, chat, name string) error {
+	_, err := ex.Exec(`INSERT INTO chats (jid, name) VALUES (?, ?) ON CONFLICT (jid) DO UPDATE SET name = excluded.name`, chat, name)
 	return err
 }
 
@@ -299,9 +392,11 @@ func (db *DB) SetEphemeral(chat string, secs int64) error {
 func (db *DB) PurgeExpired() error {
 	now := time.Now().Unix()
 	return db.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM reactions WHERE (chat_jid, msg_id) IN
-			(SELECT chat_jid, id FROM messages WHERE expires_ts > 0 AND expires_ts <= ?)`, now); err != nil {
-			return err
+		for _, table := range []string{"reactions", "votes"} {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE (chat_jid, msg_id) IN
+				(SELECT chat_jid, id FROM messages WHERE expires_ts > 0 AND expires_ts <= ?)`, now); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(`DELETE FROM messages WHERE expires_ts > 0 AND expires_ts <= ?`, now); err != nil {
 			return err
@@ -343,6 +438,8 @@ func (db *DB) MergeJID(old, new string) error {
 			{`DELETE FROM messages WHERE sender_jid = ?`, []any{old}},
 			{`UPDATE OR REPLACE reactions SET chat_jid = ? WHERE chat_jid = ?`, []any{new, old}},
 			{`UPDATE OR REPLACE reactions SET sender_jid = ? WHERE sender_jid = ?`, []any{new, old}},
+			{`UPDATE OR REPLACE votes SET chat_jid = ? WHERE chat_jid = ?`, []any{new, old}},
+			{`UPDATE OR REPLACE votes SET sender_jid = ? WHERE sender_jid = ?`, []any{new, old}},
 			{`DELETE FROM chats WHERE jid = ?`, []any{old}},
 		} {
 			if _, err := tx.Exec(s.q, s.args...); err != nil {

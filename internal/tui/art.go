@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -36,13 +37,49 @@ func art(name string, cols, rows, i int) []string {
 }
 
 func drawArt(name string, cols, rows, i int) []string {
+	if name == "judul" {
+		return drawTitle(i)
+	}
 	c := &canvas{cols: cols, rows: rows, tone: make([]uint8, cols*2*rows*4)}
 	arts[name](c, 2*math.Pi*float64(i%artLoop)/artLoop)
 	return c.lines()
 }
 
-// tones dari yang paling redup. Nomor 0 berarti kosong.
-var tones = [...]string{"", "38;2;33;27;58", "38;2;60;51;99", "38;2;88;77;137", "38;2;124;110;187", "38;2;171;157;226", "38;2;229;221;255"}
+// tones dari yang paling redup (palet navy-purple). Nomor 0 berarti kosong.
+var tones = [...]string{"", "38;2;31;30;62", "38;2;56;52;104", "38;2;86;78;148", "38;2;124;112;198", "38;2;172;158;232", "38;2;226;218;255"}
+
+// wallTones untuk wallpaper chat dan profil: cukup jelas terlihat di latar navy-gelap tapi tetap di bawah nada teks/gelembung.
+var wallTones = [...]string{"", "38;2;34;32;68", "38;2;54;49;102", "38;2;78;70;138"}
+
+var wallCache = map[string][]string{}
+
+// wallpaper mengembalikan gambar kompas redup statis seukuran cols x rows untuk latar area percakapan.
+func wallpaper(cols, rows int) []string {
+	if cols < 1 || rows < 1 {
+		return nil
+	}
+	key := fmt.Sprint(cols, "x", rows)
+	if lines := wallCache[key]; lines != nil {
+		return lines
+	}
+	clear(wallCache)
+	c := &canvas{cols: cols, rows: rows, tone: make([]uint8, cols*2*rows*4)}
+	drawCompass(c, 0)
+	for i, v := range c.tone {
+		switch {
+		case v == 0:
+		case v <= 2:
+			c.tone[i] = 1
+		case v <= 4:
+			c.tone[i] = 2
+		default:
+			c.tone[i] = 3
+		}
+	}
+	lines := c.linesWith(wallTones[:])
+	wallCache[key] = lines
+	return lines
+}
 
 type point struct{ x, y float64 }
 
@@ -66,6 +103,17 @@ func (c *canvas) cut(inside func(x, y float64) bool) {
 	for i := range c.tone {
 		if inside(float64(i%(c.cols*2)), float64(i/(c.cols*2))) {
 			c.tone[i] = 0
+		}
+	}
+}
+
+// hole sama dengan cut untuk satu lingkaran, tanpa menyapu seluruh gambar.
+func (c *canvas) hole(o point, r float64) {
+	for y := max(0, int(o.y-r)); y <= min(c.rows*4-1, int(o.y+r)); y++ {
+		for x := max(0, int(o.x-r)); x <= min(c.cols*2-1, int(o.x+r)); x++ {
+			if math.Hypot(float64(x)-o.x, float64(y)-o.y) < r {
+				c.tone[y*c.cols*2+x] = 0
+			}
 		}
 	}
 }
@@ -103,16 +151,14 @@ func (c *canvas) spark(o point, r, glow float64) {
 	c.dot(o.x, o.y, tone+1)
 }
 
-// arm adalah lengan gurita lewat pts. Pangkalnya selebar wide, ujungnya lancip dan paling banyak bergerak.
-func (c *canvas) arm(pts []point, wide, sway, phase float64) {
-	p := make([]point, 0, len(pts)+2)
-	for i, q := range pts {
-		far := float64(i) / float64(len(pts)-1)
+// curve menghaluskan garis lewat p (Catmull-Rom). Makin ke ujung makin banyak bergerak.
+func curve(p []point, sway, phase float64) (path []point) {
+	for i := range p {
+		far := float64(i) / float64(len(p)-1)
 		s := sway * far * math.Sin(phase-2.4*far)
-		p = append(p, point{q.x + s*0.6, q.y + s})
+		p[i] = point{p[i].x + s*0.6, p[i].y + s}
 	}
 	p = append([]point{p[0]}, append(p, p[len(p)-1])...)
-	var path []point
 	const steps = 48
 	for i := 1; i+2 < len(p); i++ { // Catmull-Rom
 		for j := range steps {
@@ -123,32 +169,66 @@ func (c *canvas) arm(pts []point, wide, sway, phase float64) {
 			path = append(path, point{f(p[i-1].x, p[i].x, p[i+1].x, p[i+2].x), f(p[i-1].y, p[i].y, p[i+1].y, p[i+2].y)})
 		}
 	}
-	walked := 0.0
+	return path
+}
+
+// arm adalah tentakel lewat pts, lalu ujungnya menggulung sejauh curl putaran (negatif berarti ke arah sebaliknya).
+// Pangkalnya selebar wide, ujungnya lancip dan paling banyak bergerak.
+func (c *canvas) arm(pts []point, wide, curl, sway, phase float64) {
+	p := slices.Clone(pts)
+	if a, b := p[len(p)-2], p[len(p)-1]; curl != 0 { // spiral yang mengecil, menyambung arah terakhirnya
+		turn, r := math.Copysign(math.Pi/3, curl), math.Hypot(b.x-a.x, b.y-a.y)*0.75
+		at := math.Atan2(b.y-a.y, b.x-a.x)
+		for range int(math.Abs(curl) * 6) {
+			at += turn
+			b = point{b.x + r*math.Cos(at), b.y + r*math.Sin(at)}
+			p, r = append(p, b), r*0.8
+		}
+	}
+	path := curve(p, sway, phase)
+	walked, next := 0.0, wide*0.6
+	var cups []point // batil isap, dilubangi paling akhir supaya tidak tertutup lagi
+	var sizes []float64
 	for i := 1; i+1 < len(path); i++ {
-		a, b := path[i-1], path[i+1]
+		a, b, o := path[i-1], path[i+1], path[i]
 		l := math.Max(math.Hypot(b.x-a.x, b.y-a.y), 1e-6)
 		walked += l / 2
-		n := point{-(b.y - a.y) / l, (b.x - a.x) / l}
-		if n.y > 0 { // sisi atas selalu yang terkena cahaya
+		n := point{(b.y - a.y) / l, -(b.x - a.x) / l}
+		if curl < 0 { // batil isapnya selalu di sisi dalam gulungan
 			n = point{-n.x, -n.y}
 		}
-		w := wide / 2 * math.Pow(1-float64(i)/float64(len(path)), 0.8)
-		if w < 0.8 {
-			c.dot(path[i].x, path[i].y, 3)
+		w := wide / 2 * math.Pow(1-float64(i)/float64(len(path)), 0.9)
+		if w < 0.9 {
+			c.dot(o.x, o.y, 4)
 			continue
 		}
-		for d := -w + 1; d < w; d += 0.5 {
-			c.dot(path[i].x+n.x*d, path[i].y+n.y*d, 1)
+		at := func(d float64) (float64, float64) { return o.x + n.x*d, o.y + n.y*d }
+		for d := -w + 0.5; d < w; d += 0.5 {
+			x, y := at(d)
+			if even := (int(math.Round(x))+int(math.Round(y)))%2 == 0; even || d > w*0.4 { // sisi dalamnya lebih gelap
+				c.dot(x, y, 2)
+			}
 		}
-		c.dot(path[i].x+n.x*w, path[i].y+n.y*w, 4)
-		c.dot(path[i].x-n.x*w, path[i].y-n.y*w, 2)
-		if w > 1.6 && math.Mod(walked, 5) < 1.2 { // batil isap
-			c.dot(path[i].x-n.x*(w-1.2), path[i].y-n.y*(w-1.2), 4)
+		x, y := at(w)
+		c.dot(x, y, 5)
+		x, y = at(-w)
+		c.dot(x, y, 4)
+		if w > 1.8 && walked > next {
+			next = walked + max(w*1.2, 4)
+			x, y = at(-w * 0.35)
+			cups = append(cups, point{x, y})
+			sizes = append(sizes, max(w*0.42, 1))
 		}
+	}
+	for i, o := range cups {
+		c.hole(o, sizes[i]+0.6)
+		c.dot(o.x, o.y, 4)
 	}
 }
 
-func (c *canvas) lines() []string {
+func (c *canvas) lines() []string { return c.linesWith(tones[:]) }
+
+func (c *canvas) linesWith(palette []string) []string {
 	bits := [4][2]rune{{0x01, 0x08}, {0x02, 0x10}, {0x04, 0x20}, {0x40, 0x80}}
 	out := make([]string, c.rows)
 	for r := range c.rows {
@@ -172,7 +252,7 @@ func (c *canvas) lines() []string {
 			s.WriteString(strings.Repeat(" ", blank))
 			blank = 0
 			if best != last {
-				s.WriteString("\x1b[" + tones[best] + "m")
+				s.WriteString("\x1b[" + palette[best] + "m")
 				last = best
 			}
 			s.WriteRune(0x2800 + mask)
@@ -215,17 +295,17 @@ func drawCompass(c *canvas, t float64) {
 		c.line(at(v[0], -35), at(v[0], -16), 2, func(d float64) bool { return between(d-t/(2*math.Pi)*12*f, 6*f, 0, 3.4*f) })
 	}
 
-	sway := 2.6 * f
-	c.arm(path(-15, -9, -30, -18, -47, -18, -57, -10, -59, -2, -55, 0), 5.4*f, sway, t)
-	c.arm(path(-20, 14, -33, 18, -45, 14, -46, 5, -37, -1, -24, 1), 6.6*f, sway*0.6, t+1)
-	c.arm(path(-26, 18, -39, 20, -49, 15, -58, 18, -62, 25, -58, 28), 4.6*f, sway, t+2)
-	c.arm(path(-32, 17, -35, 25, -27, 31, -16, 30, -12, 26), 3.6*f, sway, t+3)
-	c.arm(path(22, -7, 36, -11, 41, -20, 36, -28, 26, -29, 22, -26), 5.4*f, sway, t+4)
-	c.arm(path(25, 5, 35, -3, 47, -8, 57, -4, 59, 4, 54, 9, 50, 6), 5.6*f, sway, t+5)
-	c.arm(path(12, 16, 25, 13, 34, 20, 42, 29, 53, 27, 57, 19, 49, 12, 38, 13), 7*f, sway*0.7, t+2.5)
-	c.arm(path(54, 16, 60, 20, 63, 28, 59, 31), 3*f, sway*0.8, t+3.5)
+	sway := 2.4 * f
+	c.arm(path(-15, -9, -28, -19, -43, -20, -55, -13), 9*f, -1.1, sway, t)
+	c.arm(path(-18, 12, -32, 17, -44, 13, -50, 4), 9*f, 1, sway*0.6, t+1)
+	c.arm(path(-20, 18, -34, 24, -47, 22, -57, 27), 7*f, 0.9, sway, t+2)
+	c.arm(path(-12, 22, -20, 29, -30, 31), 5*f, 1, sway, t+3)
+	c.arm(path(18, -12, 32, -13, 41, -20, 40, -28), 8.4*f, -1, sway, t+4)
+	c.arm(path(20, 2, 34, -3, 47, -7, 58, -2), 9*f, 1, sway, t+5)
+	c.arm(path(16, 14, 29, 15, 40, 22, 53, 24), 9.6*f, -1.1, sway*0.7, t+2.5)
+	c.arm(path(10, 23, 19, 29, 31, 31), 5.4*f, -1, sway, t+3.5)
 
-	c.cut(func(x, y float64) bool { return math.Hypot(x-o.x, y-o.y) < r+1.5 })
+	c.hole(o, r+1.5)
 	c.ring(o, r, 4, func(a float64) bool { return !between(a, math.Pi/6, 0, 0.05) })
 	c.ring(o, r*0.93, 2, func(a float64) bool { return between(a-t/12, math.Pi/12, 0, 0.12) })
 	c.ring(o, r*0.75, 4, nil)
@@ -257,7 +337,8 @@ func drawCompass(c *canvas, t float64) {
 	// Bintang tengah: tiap sudut punya sisi terang dan sisi gelap, dan kilaunya berputar.
 	tall, flat := 0.66*r, 0.52*r
 	star := func(x, y float64) float64 { return math.Pow(math.Abs(x)/flat, 0.42) + math.Pow(math.Abs(y)/tall, 0.42) }
-	c.cut(func(x, y float64) bool { return math.Hypot(x-o.x, y-o.y) < 0.27*r || star(x-o.x, y-o.y) < 1.1 })
+	c.hole(o, 0.27*r)
+	c.cut(func(x, y float64) bool { return star(x-o.x, y-o.y) < 1.1 })
 	for y := -math.Ceil(tall); y <= tall; y++ {
 		for x := -math.Ceil(flat); x <= flat; x++ {
 			if star(x, y) > 1 {
@@ -343,20 +424,211 @@ func drawClouds(c *canvas, t float64) {
 	c.cloud(at(drift, -1, -4, 6, 6, -5, 4.6, 12, -2, 4, 17, 0, 3, 24, 1, 3, 30, -1, 3.6, 36, -2, 4, 41, -4, 5), 4, 2)
 }
 
+// drawLogo: tentakel/ombak ornamen bertekstur titik braille yang lebih tebal dan berdetail mengelilingi bintang kompas.
 func drawLogo(c *canvas, t float64) {
 	o := point{float64(c.cols) - 0.5, float64(c.rows)*2 - 0.5}
-	arm := func(phase, wide float64, v ...float64) {
-		for _, side := range []float64{-1, 1} {
-			var p []point
-			for i := 0; i < len(v); i += 2 {
-				p = append(p, point{o.x + side*v[i], o.y + v[i+1]})
-			}
-			c.arm(p, wide, 1.4, t+phase*side)
+	f := math.Min(float64(c.cols)/30, float64(c.rows)/5)
+	at := func(side, x, y float64) point { return point{o.x + side*x*f, o.y + y*f} }
+	glow := func(phase float64) float64 { return 0.5 + 0.5*math.Sin(t+phase) }
+
+	// Debu bintang halus di sekitar ornamen.
+	for i := range 14 {
+		h := float64(i)
+		x, y := math.Mod(h*19.7, 56)-28, math.Mod(h*11.3, 18)-9
+		if glow(h*1.7) > 0.45 {
+			c.dot(o.x+x*f, o.y+y*f, uint8(2+i%2))
 		}
 	}
-	arm(1, 1, 4, 3, 8, 5, 12, 3, 14, -1, 12, -3.5, 10, -2)
-	arm(2, 1, 4, -3, 7, -5, 9, -4)
-	c.cut(func(x, y float64) bool { return math.Hypot(x-o.x, y-o.y) < 5 })
-	c.ring(o, 4.6, 4, nil)
-	c.spark(o, 6, 0.6+0.4*math.Sin(t))
+	for _, side := range []float64{-1, 1} {
+		// Pita bertitik tebal (tepi terang + isi jarang) supaya logo tampak penuh namun tetap bertekstur titik braille.
+		ribbon := func(edgeTone, fillTone uint8, wide, phase float64, pts ...point) {
+			path := curve(pts, 0.85*f, t+phase*side)
+			for i := 1; i+1 < len(path); i++ {
+				a, b, q := path[i-1], path[i+1], path[i]
+				l := math.Max(math.Hypot(b.x-a.x, b.y-a.y), 1e-6)
+				nx, ny := (b.y-a.y)/l, -(b.x-a.x)/l
+				w := wide * f * (1 - 0.62*float64(i)/float64(len(path)))
+				for d := -w; d <= w; d += 0.65 {
+					x, y := q.x+nx*d, q.y+ny*d
+					if math.Abs(d) >= w-0.85*f {
+						c.dot(x, y, edgeTone)
+					} else if (int(math.Round(x))+int(math.Round(y)))%2 == 0 {
+						c.dot(x, y, fillTone)
+					}
+				}
+			}
+		}
+		ribbon(4, 2, 1.85, 1, at(side, 5.5, 4.2), at(side, 11.5, 6.2), at(side, 18.5, 7.2), at(side, 24.5, 4.8), at(side, 27.5, 6.8))
+		ribbon(5, 3, 1.95, 2, at(side, 5.8, 0.4), at(side, 12.5, 1.4), at(side, 19.5, -0.2), at(side, 25.5, -2.5), at(side, 27.8, 0.2), at(side, 24.5, 2.2))
+		ribbon(4, 2, 1.6, 3, at(side, 5.0, -3.2), at(side, 9.2, -7.2), at(side, 15.0, -7.6), at(side, 17.5, -4.4), at(side, 14.2, -2.8))
+		c.spark(at(side, 24.5, -6.2), 1.6*f, glow(side+2))
+	}
+	c.hole(o, 5.4*f)
+	c.ring(o, 5.0*f, 4, func(a float64) bool { return !between(a, math.Pi/4, 0, 0.06) })
+	c.ring(o, 3.6*f, 2, func(a float64) bool { return between(a-t/6, math.Pi/6, 0, 0.25) })
+	for i := range 4 {
+		a := float64(i) * math.Pi / 2
+		tip := 7.2 * f
+		if i%2 == 0 {
+			tip = 5.8 * f
+		}
+		c.line(o, point{o.x + tip*math.Cos(a), o.y + tip*math.Sin(a)}, 5, nil)
+		c.line(point{o.x + 1.2*f*math.Cos(a), o.y + 1.2*f*math.Sin(a)}, point{o.x + 3.0*f*math.Cos(a), o.y + 3.0*f*math.Sin(a)}, 6, nil)
+	}
+	c.dot(o.x, o.y, 6)
+}
+
+// Huruf judul TIANSHI dalam kisi braille (14 titik tinggi di 4 baris = 16 titik),
+// dengan batang lebih tebal dan kaki serif yang tegas seperti rancangan referensi.
+var titleGlyphs = [][14]string{
+	{
+		"##############",
+		"##############",
+		"##   ####   ##",
+		"     ####     ",
+		"     ####     ",
+		"     ####     ",
+		"     ####     ",
+		"     ####     ",
+		"     ####     ",
+		"     ####     ",
+		"     ####     ",
+		"     ####     ",
+		"   ########   ",
+		"   ########   ",
+	},
+	{
+		"########",
+		"########",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"########",
+		"########",
+	},
+	{
+		"      ####      ",
+		"     ######     ",
+		"     ######     ",
+		"    ###  ###    ",
+		"    ###  ###    ",
+		"   ###    ###   ",
+		"   ###    ###   ",
+		"  ###      ###  ",
+		"  ############  ",
+		" ############## ",
+		" ####      #### ",
+		" ###        ### ",
+		"######    ######",
+		"######    ######",
+	},
+	{
+		"#####     #####",
+		"######     ### ",
+		"######     ### ",
+		"#######    ### ",
+		"### ####   ### ",
+		"###  ####  ### ",
+		"###  ####  ### ",
+		"###   #### ### ",
+		"###   #### ### ",
+		"###    ####### ",
+		"###     ###### ",
+		"###     ###### ",
+		"###      ##### ",
+		"#####     #### ",
+	},
+	{
+		"  ##########  ",
+		" ############ ",
+		"####      ####",
+		"###        ###",
+		"####          ",
+		" ######       ",
+		"  ########    ",
+		"    ########  ",
+		"       #######",
+		"          ####",
+		"###        ###",
+		"####      ####",
+		" ############ ",
+		"  ##########  ",
+	},
+	{
+		"#####     #####",
+		"#####     #####",
+		" ####     #### ",
+		" ####     #### ",
+		" ####     #### ",
+		" ####     #### ",
+		" ############# ",
+		" ############# ",
+		" ####     #### ",
+		" ####     #### ",
+		" ####     #### ",
+		" ####     #### ",
+		"#####     #####",
+		"#####     #####",
+	},
+	{
+		"########",
+		"########",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"  ####  ",
+		"########",
+		"########",
+	},
+}
+
+const titleW = 54 // lebar judul dalam huruf terminal
+
+// drawTitle menulis TIANSHI dengan titik braille tebal bergradasi dan kilau lembut yang berjalan sekali tiap putaran.
+func drawTitle(i int) []string {
+	c := &canvas{cols: titleW, rows: 4, tone: make([]uint8, titleW*2*4*4)}
+	x := 2
+	for k, glyph := range titleGlyphs {
+		if k > 0 {
+			x += 2
+		}
+		for y, row := range glyph {
+			for dx, ch := range row {
+				if ch != '#' {
+					continue
+				}
+				// Tepi lebih terang, isi sedikit bertekstur titik agar tetap tampak artistik namun tebal dan jelas terbaca.
+				edge := dx == 0 || dx+1 == len(row) || row[dx-1] == ' ' || row[dx+1] == ' ' || y == 0 || y+1 == len(glyph) || glyph[y-1][dx] == ' ' || glyph[y+1][dx] == ' '
+				tone := uint8(3)
+				if edge {
+					tone = 4
+				} else if (dx+y)%2 == 0 {
+					tone = 4
+				}
+				if y >= 11 && !edge {
+					tone = 3
+				}
+				wave := float64(x+dx+y) - float64(i%artLoop)*2.9
+				if math.Abs(wave) < 7 {
+					tone = min(6, tone+1)
+				}
+				c.dot(float64(x+dx), float64(y+1), tone)
+			}
+		}
+		x += len(glyph[0])
+	}
+	return c.lines()
 }

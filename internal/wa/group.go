@@ -14,6 +14,9 @@ import (
 
 // About mengambil detail grup dan anggotanya, atau info di profil orangnya.
 func (c *Client) About(ctx context.Context, chat string) (a store.About, err error) {
+	if to, err := types.ParseJID(chat); err == nil && to.Server == types.NewsletterServer {
+		return c.aboutChannel(ctx, to)
+	}
 	to, err := c.reach(chat)
 	if err != nil {
 		return a, err

@@ -16,7 +16,7 @@ import (
 // inGroup membuka detail grup Keluarga, berisi kita, Budi, dan Ani.
 func inGroup(t *testing.T, admin bool) *fake {
 	t.Helper()
-	f := start(t, 100, 24)
+	f := start(t, 100, 50)
 	f.detail = store.About{
 		Text: "Rapat\x1b[31m tiap Jumat\nJangan telat", Created: time.Date(2024, 1, 3, 12, 0, 0, 0, time.Local), Count: 3,
 		Admin: admin, CanRename: admin, CanAdd: admin,
@@ -29,11 +29,16 @@ func inGroup(t *testing.T, admin bool) *fake {
 
 func TestDetailGrup(t *testing.T) {
 	f := inGroup(t, true)
-	f.want("detail", true, "Kembali", "Rapat[31m tiap Jumat", "Jangan telat", "Dibuat  3 Jan 2024", "3 anggota", "Gw · admin", "Budi · pembuat", "~Ani")
+	f.want("detail", true, "Kembali", "Deskripsi", "Rapat[31m tiap Jumat", "Jangan telat", "dibuat 3 Jan 2024", "3 anggota", "~Ani")
+	for who, role := range map[string]string{"Gw": "admin", "Budi": "pembuat"} {
+		if _, y := f.atPane(who + " "); !strings.Contains(strings.Split(f.screen(), "\n")[y], role) {
+			t.Errorf("%s bukan %s\n%s", who, role, f.screen())
+		}
+	}
 	f.want("isi chat tertutup", false, "ketik pesan")
-	_, me := f.atPane("Gw · admin")
-	_, first := f.atPane("Budi · pembuat")
-	if _, last := f.atPane("~Ani"); me > first || first > last {
+	_, me := f.atPane("Gw ")
+	_, first := f.atPane("Budi ")
+	if _, last := f.atPane("~Ani "); me > first || first > last {
 		t.Fatalf("urutan anggota: gw %d, admin %d, biasa %d", me, first, last)
 	}
 
@@ -52,7 +57,7 @@ func TestDetailGrup(t *testing.T) {
 
 	f.keys("d")
 	f.want("lewat keyboard", true, "3 anggota")
-	f.tap("~Ani")
+	f.tap("~Ani ")
 	f.want("chat pribadinya", true, "halo dari arsip", "ketik pesan")
 	f.want("chat pribadinya", false, "3 anggota")
 	if f.chat != ani {
@@ -61,15 +66,15 @@ func TestDetailGrup(t *testing.T) {
 }
 
 func TestDetailChatPribadi(t *testing.T) {
-	f := start(t, 100, 24)
+	f := start(t, 100, 40)
 	f.detail = store.About{Text: "lagi sibuk"}
 	f.click("Budi", tea.MouseLeft)
 	f.keys("d")
-	f.want("detail", true, "Nomor   +62811", "Info    lagi sibuk")
-	f.want("bukan grup", false, "anggota", "Keluar dari grup", "Dibuat")
+	f.want("detail", true, "+62811", "Info", "lagi sibuk")
+	f.want("bukan grup", false, "anggota", "Keluar dari grup", "dibuat")
 	f.detail.Text = ""
 	f.keys("esc", "d")
-	f.want("tanpa info", true, "Info    kosong atau disembunyikan")
+	f.want("tanpa info", true, "kosong atau disembunyikan")
 	f.keys("esc", "i", "halo", "enter")
 	f.wantSent(budi + "|halo|")
 }
@@ -105,9 +110,9 @@ func TestGantiNamaGrup(t *testing.T) {
 	f.keys("enter")
 	f.click("Ganti jadi Keluarga Besar", tea.MouseLeft)
 	f.wantDid("rename " + grup + " Keluarga Besar")
-	f.want("judul ikut", true, "│ Keluarga Besar", "3 anggota", "Nama grup diganti")
-	if f.asked != 2 {
-		t.Fatalf("detail diambil %d kali, mau 2", f.asked)
+	f.want("judul ikut", true, "Keluarga Besar", "3 anggota", "Nama grup diganti")
+	if f.asked != 3 { // buka grup (jumlah anggota) + buka detail + setelah ganti nama
+		t.Fatalf("detail diambil %d kali, mau 3", f.asked)
 	}
 
 	f.click("Ganti nama", tea.MouseLeft)
@@ -135,14 +140,14 @@ func TestTambahDanKeluarkanAnggota(t *testing.T) {
 	f.click("Tambah +628330000000", tea.MouseLeft)
 	f.wantDid("member " + grup + " 628330000000@s.whatsapp.net true")
 
-	f.menu("~Ani")
+	f.menu("~Ani ")
 	f.want("menu", true, "Buka chat")
 	f.click("Keluarkan dari grup", tea.MouseLeft)
 	f.wantDid()
 	f.click("Keluarkan ~Ani (+62822)", tea.MouseLeft)
 	f.wantDid("member " + grup + " 9@lid false")
 
-	for _, who := range []string{"Gw · admin", "Budi · pembuat"} {
+	for _, who := range []string{"Gw ", "Budi "} {
 		f.menu(who)
 		f.want("menu "+who, true, "Buka chat")
 		f.want("menu "+who, false, "Keluarkan")
@@ -150,7 +155,7 @@ func TestTambahDanKeluarkanAnggota(t *testing.T) {
 	}
 
 	// Ditolak server: alasannya kelihatan dan halamannya tetap terbuka.
-	f.menu("~Ani")
+	f.menu("~Ani ")
 	f.click("Keluarkan dari grup", tea.MouseLeft)
 	f.err = errors.New("cuma admin yang boleh")
 	f.click("Keluarkan ~Ani (+62822)", tea.MouseLeft)
@@ -173,7 +178,7 @@ func TestDetailBukanAdmin(t *testing.T) {
 	f := inGroup(t, false)
 	f.want("bukan admin", false, "Ganti nama", "Tambah anggota")
 	f.want("bukan admin", true, "Keluar dari grup")
-	f.menu("~Ani")
+	f.menu("~Ani ")
 	f.want("menu", true, "Buka chat")
 	f.want("menu", false, "Keluarkan")
 }

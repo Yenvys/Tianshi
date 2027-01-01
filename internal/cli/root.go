@@ -20,7 +20,7 @@ var root = &cobra.Command{
 
 func init() {
 	root.PersistentFlags().BoolVar(&debug, "debug", false, "tampilkan log koneksi")
-	root.AddCommand(loginCmd, logoutCmd, syncCmd, chatsCmd, readCmd, searchCmd, statusCmd, sendCmd, pickCmd)
+	root.AddCommand(loginCmd, logoutCmd, syncCmd, chatsCmd, readCmd, searchCmd, statusCmd, sendCmd, pickCmd, pasteCmd)
 }
 
 func Execute(ctx context.Context) error { return root.ExecuteContext(ctx) }

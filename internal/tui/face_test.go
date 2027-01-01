@@ -116,12 +116,11 @@ func TestFotoDiDetail(t *testing.T) {
 }
 
 func TestSetelanProfil(t *testing.T) {
-	f := start(t, 120, 30)
+	f := start(t, 120, 40)
 	f.detail = store.About{Name: "Alfa", Text: "sibuk"}
 	f.click("Setelan", tea.MouseLeft)
-	f.want("isi", true, "Foto profil", "Nama: Alfa", "Info: sibuk", "Centang biru")
 
-	f.click("Nama: Alfa", tea.MouseLeft)
+	f.tap("Nama")
 	f.want("isian", true, "Nama baru: Alfa")
 	f.keys("bet", "enter")
 	f.wantDid()
@@ -131,37 +130,70 @@ func TestSetelanProfil(t *testing.T) {
 	f.click("Ganti nama jadi Alfabet", tea.MouseLeft)
 	f.wantDid("nama Alfabet")
 	f.want("kabar", true, "Nama diganti")
-	if f.focus != onList {
+	if f.asking() {
 		t.Fatal("isiannya tidak ditutup")
 	}
 
-	f.click("Nama: Alfa", tea.MouseLeft)
+	f.tap("Nama")
 	f.query.SetValue(strings.Repeat("x", 26))
 	f.keys("enter")
 	f.want("kepanjangan", true, "maksimal 25")
 	f.keys("esc")
 
-	f.click("Info: sibuk", tea.MouseLeft)
+	f.tap("sibuk") // barisnya dua, isinya juga bisa diklik
 	f.query.SetValue("libur")
 	f.keys("enter")
 	f.click("Ganti info jadi libur", tea.MouseLeft)
 	f.wantDid("info libur")
 
-	f.click("Foto profil", tea.MouseLeft)
 	f.pick = newFile(t, "surat.pdf")
-	f.click("Pilih foto", tea.MouseLeft)
+	f.tap("Ganti foto")
 	f.want("bukan foto", true, "bukan foto")
 	f.pick = newFile(t, "muka.jpg")
-	f.click("Foto profil", tea.MouseLeft)
-	f.click("Pilih foto", tea.MouseLeft)
+	f.tap("Ganti foto")
 	f.wantDid()
 	f.click("Pasang muka.jpg", tea.MouseLeft)
 	f.wantDid("foto muka.jpg")
-	f.click("Foto profil", tea.MouseLeft)
-	f.click("Hapus foto", tea.MouseLeft)
+	f.tap("Hapus foto")
 	f.wantDid()
 	f.click("Ya, hapus foto profil", tea.MouseLeft)
 	f.wantDid("foto .")
+}
+
+// Foto pengirim ada di samping namanya, cuma di gelembung pertama kalau pesannya beruntun.
+func TestFotoDiSampingNama(t *testing.T) {
+	f := start(t, 140, 40)
+	f.photo = jpegFile(t, color.NRGBA{200, 0, 0, 255})
+	now := time.Now().Unix()
+	f.DB.Save(store.Message{Chat: grup, Sender: ani, ID: "G2", TS: now, Kind: "text", Text: "bawa laptop"})
+	f.DB.Save(store.Message{Chat: grup, Sender: gw, FromMe: true, ID: "G3", TS: now + 1, Kind: "text", Text: "siap"})
+	f.do(reloadMsg{})
+	f.click("Keluarga", tea.MouseLeft)
+	x, y := f.atPane("~Ani")
+	if x < f.paneX()+faceCols || !strings.Contains(ansi.Cut(strings.Split(f.screen(), "\n")[y-1], f.paneX(), x), "A") {
+		t.Fatalf("tanpa gambar, inisialnya tidak ada di kiri namanya\n%s", f.screen())
+	}
+	f.sixelOn()
+	var at []tea.Image
+	title := 0
+	for _, p := range f.View().Images {
+		if p.X >= f.paneX() && p.Width == faceCols && p.Height == faceRows {
+			at = append(at, p)
+		}
+		if p.X >= f.paneX() && p.Y == f.sy(0) {
+			title++
+		}
+	}
+	if len(at) != 1 || at[0].Y != y-1 || at[0].X+faceCols >= x || title != 1 {
+		t.Fatalf("foto di chat: %d, di judul: %d, namanya di %d,%d", len(at), title, x, y)
+	}
+	if !strings.Contains(fmt.Sprint(f.faces), ani+" false") {
+		t.Fatalf("yang diminta %v", f.faces)
+	}
+	x2, _ := f.atPane("bawa laptop")
+	if x3, _ := f.atPane("rapat jam 8"); x2 != x3 {
+		t.Fatal("gelembung lanjutannya tidak sejajar")
+	}
 }
 
 // Ornamen cuma bergerak selama kelihatan dan jendelanya dilihat.

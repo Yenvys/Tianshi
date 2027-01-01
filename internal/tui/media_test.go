@@ -54,7 +54,7 @@ func (f *fake) sixelOn() {
 // strips menghitung potongan gambar di isi chat, tanpa foto profil di daftar.
 func (f *fake) strips() (n int) {
 	for _, p := range f.View().Images {
-		if p.X >= f.paneX() {
+		if p.X >= f.paneX() && p.Y > f.sy(0) { // di judul ada foto kecil orangnya
 			n++
 		}
 	}
@@ -274,7 +274,9 @@ func TestBlokWarna(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 1, 3))
 	copy(img.Pix, []byte{1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255})
 	flat := pack(img, 1, 4)
-	if got := blocks(flat, 0) + blocks(flat, 2); got != "\x1b[38;2;1;2;3;48;2;4;5;6m▀\x1b[m\x1b[38;2;7;8;9;48;2;4;3;9m▀\x1b[m" {
+	r, g, b, _ := cBack.RGBA()
+	want := fmt.Sprintf("\x1b[38;2;1;2;3;48;2;4;5;6m▀\x1b[m\x1b[38;2;7;8;9;48;2;%d;%d;%dm▀\x1b[m", r>>8, g>>8, b>>8)
+	if got := blocks(flat, 0) + blocks(flat, 2); got != want {
 		t.Fatalf("%q", got)
 	}
 }

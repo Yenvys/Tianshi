@@ -55,7 +55,7 @@ func (c *Client) Download(ctx context.Context, chat, id string, ask bool) (path,
 	defer f.Close()
 	err = c.wm.DownloadToFile(ctx, file, f)
 	if errors.Is(err, whatsmeow.ErrNoURLPresent) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410) {
-		if !ask {
+		if !ask || isChannel(chat) { // file channel tidak ada di HP kita
 			return "", "", errors.New("filenya sudah hilang dari server")
 		}
 		if err := c.reupload(ctx, m, file); err != nil {
@@ -99,6 +99,15 @@ func (c *Client) Media(chat, id string) (out store.Media, err error) {
 	}
 	if x, ok := file.(interface{ GetJPEGThumbnail() []byte }); ok {
 		out.Thumb = x.GetJPEGThumbnail()
+	}
+	switch x := file.(type) {
+	case *waE2E.AudioMessage:
+		out.Voice, out.Wave = x.GetPTT(), x.GetWaveform()
+	case *waE2E.DocumentMessage:
+		out.Name, out.Pages = x.GetFileName(), int(x.GetPageCount())
+	case *waE2E.VideoMessage:
+		src := &waE2E.Message{}
+		out.Round = proto.Unmarshal(m.Media, src) == nil && src.PtvMessage != nil
 	}
 	return out, nil
 }

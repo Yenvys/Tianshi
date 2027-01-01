@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -198,6 +199,13 @@ func (c *Client) feed(ctx context.Context, raw []byte) error {
 		}
 		msgs := make([]store.Message, 0, len(conv.GetMessages()))
 		var reactions []store.Reaction
+		type pin struct{ at, until int64 }
+		pins := map[string]pin{}
+		keep := func(m *waE2E.Message, at int64) { // yang paling akhir yang berlaku
+			if id, until := pinned(m, at); m.GetPinInChatMessage() != nil && at >= pins[id].at {
+				pins[id] = pin{at, until}
+			}
+		}
 		var bad error
 		for _, hm := range conv.GetMessages() {
 			e, err := c.wm.ParseWebMessage(jid, hm.GetMessage())
@@ -209,14 +217,12 @@ func (c *Client) feed(ctx context.Context, raw []byte) error {
 				m.Starred = hm.GetMessage().GetStarred()
 				msgs = append(msgs, m)
 			}
+			keep(e.Message, e.Info.Timestamp.Unix())
+			for _, a := range hm.GetMessage().GetMessageAddOns() {
+				keep(a.GetMessageAddOn(), a.GetSenderTimestampMS()/1000)
+			}
 			for _, r := range hm.GetMessage().GetReactions() {
-				from := jid // di chat pribadi pengirimnya tidak ditulis
-				if r.GetKey().GetFromMe() {
-					from = c.wm.Store.GetJID()
-				} else if p, err := types.ParseJID(r.GetKey().GetParticipant()); err == nil && !p.IsEmpty() {
-					from = p
-				}
-				reactions = append(reactions, store.Reaction{ID: e.Info.ID, Sender: c.canon(from), Emoji: r.GetText(), TS: r.GetSenderTimestampMS()})
+				reactions = append(reactions, store.Reaction{ID: e.Info.ID, Sender: c.author(jid, r.GetKey()), Emoji: r.GetText(), TS: r.GetSenderTimestampMS()})
 			}
 		}
 		if bad != nil {
@@ -226,8 +232,31 @@ func (c *Client) feed(ctx context.Context, raw []byte) error {
 		if err := c.DB.SaveHistory(chat, msgs, reactions); err != nil {
 			return err
 		}
+		for id, p := range pins {
+			if err := c.DB.Pin(chat.JID, id, p.until); err != nil {
+				return err
+			}
+		}
+		for _, hm := range conv.GetMessages() {
+			for _, u := range hm.GetMessage().GetPollUpdates() {
+				if err := c.voted(chat.JID, hm.GetMessage().GetKey().GetID(), c.author(jid, u.GetPollUpdateMessageKey()), u.GetVote(), u.GetSenderTimestampMS()); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
+}
+
+// author adalah pengirim reaksi atau suara di riwayat chat.
+func (c *Client) author(chat types.JID, key *waCommon.MessageKey) string {
+	from := chat // di chat pribadi pengirimnya tidak ditulis
+	if key.GetFromMe() {
+		from = c.wm.Store.GetJID()
+	} else if p, err := types.ParseJID(key.GetParticipant()); err == nil && !p.IsEmpty() {
+		from = p
+	}
+	return c.canon(from)
 }
 
 // readFields membaca blob zlib dari awal dan memanggil fn untuk tiap field teratas, lengkap dengan

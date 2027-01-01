@@ -19,7 +19,7 @@ CREATE TABLE messages (
   sender_jid TEXT NOT NULL,
   from_me    INTEGER NOT NULL,
   ts         INTEGER NOT NULL,
-  kind       TEXT NOT NULL,                 -- text | image | video | audio | doc | sticker | viewonce | other
+  kind       TEXT NOT NULL,                 -- text | image | video | audio | doc | sticker | viewonce | contact | location | poll | event | invite | pack | other
   text       TEXT NOT NULL DEFAULT '',      -- isi pesan atau caption
   quoted_id  TEXT NOT NULL DEFAULT '',
   status     INTEGER NOT NULL DEFAULT 0,    -- lihat Status* di query.go
@@ -34,11 +34,18 @@ CREATE TABLE messages (
 );
 CREATE INDEX messages_page ON messages (chat_jid, ts DESC, rowid DESC);
 CREATE INDEX messages_id ON messages (chat_jid, id);
+CREATE INDEX messages_pinned ON messages (chat_jid) WHERE pinned_until > 0;
 CREATE INDEX messages_expiry ON messages (expires_ts) WHERE expires_ts > 0;
 
 -- Satu orang satu reaksi per pesan. Emoji kosong berarti sudah dicabut, disimpan supaya reaksi lama tidak muncul lagi.
 CREATE TABLE reactions (
   chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, sender_jid TEXT NOT NULL, emoji TEXT NOT NULL, ts INTEGER NOT NULL,  -- milidetik
+  PRIMARY KEY (chat_jid, msg_id, sender_jid)
+) WITHOUT ROWID;
+
+-- Pilihan terakhir tiap orang di satu polling: nomor pilihannya mulai dari 0, dipisah spasi. Kosong berarti dicabut.
+CREATE TABLE votes (
+  chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, sender_jid TEXT NOT NULL, choice TEXT NOT NULL, ts INTEGER NOT NULL,  -- milidetik
   PRIMARY KEY (chat_jid, msg_id, sender_jid)
 ) WITHOUT ROWID;
 

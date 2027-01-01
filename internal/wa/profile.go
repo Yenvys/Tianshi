@@ -51,12 +51,17 @@ func (c *Client) Avatar(ctx context.Context, jid string, full bool) (string, err
 		return "", err
 	}
 	var raw []byte
-	pic, err := c.wm.GetProfilePictureInfo(ctx, to, &whatsmeow.GetProfilePictureParams{Preview: !full})
+	var pic *types.ProfilePictureInfo
+	if to.Server == types.NewsletterServer {
+		raw, err = c.channelPhoto(ctx, to, full)
+	} else {
+		pic, err = c.wm.GetProfilePictureInfo(ctx, to, &whatsmeow.GetProfilePictureParams{Preview: !full})
+	}
 	switch {
 	case errors.Is(err, whatsmeow.ErrProfilePictureNotSet), errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized):
 	case err != nil:
 		return "", fmt.Errorf("gagal mengambil foto profil: %w", err)
-	default:
+	case pic != nil:
 		if raw, err = fetch(ctx, pic.URL); err != nil {
 			return "", fmt.Errorf("gagal mengunduh foto profil: %w", err)
 		}

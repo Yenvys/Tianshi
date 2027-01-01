@@ -28,7 +28,7 @@ func offline(cmd *cobra.Command, fn func(dir string, c *wa.Client, b book.Book) 
 		return err
 	}
 	defer c.Close()
-	b, err := book.Open(c.DB, func() (map[string]string, error) { return c.Names(cmd.Context()) })
+	b, err := book.Open(c.DB, func() (map[string]string, error) { return c.Names(cmd.Context()) }, c.Alias)
 	if err != nil {
 		return err
 	}

@@ -28,13 +28,15 @@ type Ready struct {
 	Thumb      []byte // JPEG kecil yang tampil sebelum filenya diunduh
 }
 
-// Kind menentukan file dikirim sebagai apa: image, video, atau doc.
+// Kind menentukan file dikirim sebagai apa: image, video, audio, atau doc.
 func Kind(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".jpg", ".jpeg", ".png", ".webp", ".bmp":
 		return "image"
 	case ".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".3gp":
 		return "video"
+	case ".mp3", ".ogg", ".opus", ".m4a", ".wav", ".flac", ".aac":
+		return "audio"
 	}
 	return "doc"
 }
@@ -187,6 +189,58 @@ func probe(ctx context.Context, path string) (p probed, err error) {
 	p.Secs = int(math.Round(secs))
 	p.rate, _ = strconv.Atoi(got.Format.Rate)
 	return p, nil
+}
+
+// Audio mengolah file suara ke format yang didukung WhatsApp: OGG Opus untuk pesan suara (voice), atau M4A AAC untuk file audio biasa.
+func Audio(ctx context.Context, src, dst string, voice bool) (r Ready, err error) {
+	in, err := probeAudio(ctx, src)
+	if err != nil {
+		return r, err
+	}
+	args := []string{"-nostdin", "-y", "-i", src, "-vn", "-sn", "-map_metadata", "-1", "-map_chapters", "-1"}
+	if voice {
+		args = append(args, "-c:a", "libopus", "-b:a", "32k", "-ac", "1", "-ar", "48000", "-f", "ogg", dst)
+	} else {
+		args = append(args, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-f", "mp4", dst)
+	}
+	if _, err := run(ctx, nil, "ffmpeg", args...); err != nil {
+		return r, err
+	}
+	r.Secs = in
+	if secs, err := probeAudio(ctx, dst); err == nil && secs > 0 {
+		r.Secs = secs
+	}
+	return r, nil
+}
+
+func probeAudio(ctx context.Context, path string) (int, error) {
+	raw, err := run(ctx, nil, "ffprobe", "-show_streams", "-show_format", "-of", "json", path)
+	if err != nil {
+		return 0, err
+	}
+	var got struct {
+		Streams []struct {
+			Type string `json:"codec_type"`
+		} `json:"streams"`
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return 0, err
+	}
+	hasAudio := false
+	for _, s := range got.Streams {
+		if s.Type == "audio" {
+			hasAudio = true
+			break
+		}
+	}
+	if !hasAudio {
+		return 0, errors.New("tidak ada suara di file ini, coba kirim sebagai dokumen")
+	}
+	secs, _ := strconv.ParseFloat(got.Format.Duration, 64)
+	return int(math.Round(secs)), nil
 }
 
 // Square memotong foto jadi persegi 640 x 640 untuk foto profil.

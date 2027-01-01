@@ -124,7 +124,21 @@ func (c *Client) Delete(ctx context.Context, chat, id string, everyone bool) err
 		return c.DB.Delete(chat, id)
 	}
 	if !m.FromMe {
-		return errors.New("cuma pesan sendiri yang bisa dihapus untuk semua orang")
+		if to.Server != types.GroupServer {
+			return errors.New("cuma pesan sendiri yang bisa dihapus untuk semua orang")
+		}
+		info, err := c.wm.GetGroupInfo(ctx, to)
+		if err != nil {
+			return groupError(err)
+		}
+		if !c.about(info).Admin {
+			return errors.New("cuma admin yang bisa menghapus pesan orang lain untuk semua orang")
+		}
+		_, sender := origin(m)
+		if _, err := c.wm.SendMessage(ctx, to, c.wm.BuildRevoke(to, sender, id)); err != nil {
+			return fmt.Errorf("gagal menghapus: %w", err)
+		}
+		return c.DB.Revoke(chat, m.Sender, id)
 	}
 	if _, err := c.wm.SendMessage(ctx, to, c.wm.BuildRevoke(to, types.EmptyJID, id)); err != nil {
 		return fmt.Errorf("gagal menghapus: %w", err)
@@ -215,6 +229,15 @@ func forwarded(m store.Message, secs int64) (*waE2E.Message, error) {
 	case src.DocumentMessage != nil:
 		src.DocumentMessage.ContextInfo = info
 		return &waE2E.Message{DocumentMessage: src.DocumentMessage}, nil
+	case src.ContactMessage != nil:
+		src.ContactMessage.ContextInfo = info
+		return &waE2E.Message{ContactMessage: src.ContactMessage}, nil
+	case src.ContactsArrayMessage != nil:
+		src.ContactsArrayMessage.ContextInfo = info
+		return &waE2E.Message{ContactsArrayMessage: src.ContactsArrayMessage}, nil
+	case src.LocationMessage != nil:
+		src.LocationMessage.ContextInfo = info
+		return &waE2E.Message{LocationMessage: src.LocationMessage}, nil
 	}
 	return nil, errors.New("jenis pesan ini tidak bisa diteruskan")
 }

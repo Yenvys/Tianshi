@@ -1,6 +1,7 @@
 package wa
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	"whatsli/internal/store"
 )
 
-// wanted: hanya chat pribadi dan grup. Status diurus terpisah, channel dilewati.
+// wanted: hanya chat pribadi dan grup. Status dan channel diurus terpisah.
 func wanted(chat types.JID) bool {
 	switch chat.Server {
 	case types.DefaultUserServer, types.LegacyUserServer, types.HiddenUserServer, types.GroupServer:
@@ -86,6 +87,13 @@ func quote(m store.Message) *waE2E.ContextInfo {
 }
 
 func (c *Client) ingest(e *events.Message) error {
+	if e.Info.Chat.Server == types.NewsletterServer {
+		m, ok := c.convert(e)
+		if !ok {
+			return nil
+		}
+		return c.DB.Save(m)
+	}
 	story := e.Info.Chat == types.StatusBroadcastJID
 	if !story && !wanted(e.Info.Chat) {
 		return nil
@@ -101,12 +109,12 @@ func (c *Client) ingest(e *events.Message) error {
 		who := c.base(e.Info, "")
 		return c.DB.React(who.Chat, store.Reaction{ID: r.GetKey().GetID(), Sender: who.Sender, Emoji: r.GetText(), TS: r.GetSenderTimestampMS()})
 	}
-	if p := e.Message.GetPinInChatMessage(); p != nil {
-		until := int64(0)
-		if p.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL {
-			until = e.Info.Timestamp.Unix() + int64(e.Message.GetMessageContextInfo().GetMessageAddOnDurationInSecs())
-		}
-		return c.DB.Pin(c.canon(e.Info.Chat), p.GetKey().GetID(), until)
+	if e.Message.GetPollUpdateMessage() != nil {
+		return c.votedLive(e)
+	}
+	if e.Message.GetPinInChatMessage() != nil {
+		id, until := pinned(e.Message, e.Info.Timestamp.Unix())
+		return c.DB.Pin(c.canon(e.Info.Chat), id, until)
 	}
 	if pm == nil {
 		m, ok := c.convert(e)
@@ -144,6 +152,15 @@ func (c *Client) ingest(e *events.Message) error {
 		return c.DB.SetEphemeral(who.Chat, int64(pm.GetEphemeralExpiration()))
 	}
 	return nil
+}
+
+// pinned membaca satu sematan yang dibuat pada at: pesan yang mana, dan sampai kapan. 0 berarti dilepas.
+func pinned(m *waE2E.Message, at int64) (id string, until int64) {
+	p := m.GetPinInChatMessage()
+	if p.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL {
+		until = at + int64(cmp.Or(m.GetMessageContextInfo().GetMessageAddOnDurationInSecs(), 7*24*60*60)) // tujuh hari adalah bawaan WhatsApp
+	}
+	return p.GetKey().GetID(), until
 }
 
 // convert mengembalikan false untuk yang bukan isi chat, misalnya reaction dan pertukaran kunci.
@@ -195,7 +212,10 @@ func content(m *waE2E.Message) (kind, text string, ctx *waE2E.ContextInfo) {
 		}
 		return "doc", text, doc.GetContextInfo()
 	}
-	// Polling, lokasi, kontak, pesan tombol dari bot, dll.
+	if kind, text, ctx = card(m); kind != "" {
+		return kind, text, ctx
+	}
+	// Pesan tombol dari bot dan jenis lain yang jarang.
 	r, fields := m.ProtoReflect(), m.ProtoReflect().Descriptor().Fields()
 	var parts []string
 	for i := range fields.Len() {
@@ -245,14 +265,14 @@ var visible = map[protoreflect.Name]bool{
 	"name": true, "address": true, "optionName": true, "messageText": true, "caption": true,
 }
 
-// retext membaca ulang teks pesan `other` yang sudah tersimpan.
-func retext(media []byte) string {
+// retext membaca ulang jenis dan teks pesan `other` yang sudah tersimpan.
+func retext(media []byte) (kind, text string) {
 	var m waE2E.Message
 	if proto.Unmarshal(media, &m) != nil {
-		return ""
+		return "", ""
 	}
-	_, text, _ := content(&m)
-	return text
+	kind, text, _ = content(&m)
+	return kind, text
 }
 
 var notChat = map[protoreflect.Name]bool{

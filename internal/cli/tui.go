@@ -24,6 +24,20 @@ var pickCmd = &cobra.Command{Use: "pilih-file", Hidden: true, RunE: func(*cobra.
 	return err
 }}
 
+// pasteCmd dijalankan TUI sebagai proses terpisah, lihat app.ClipboardImage.
+var pasteCmd = &cobra.Command{Use: "tempel-gambar", Hidden: true, RunE: func(*cobra.Command, []string) error {
+	dir, err := app.Dir()
+	if err != nil {
+		return err
+	}
+	path, err := app.ClipboardImage(filepath.Join(dir, "media"))
+	if err != nil {
+		return err
+	}
+	fmt.Print(path)
+	return nil
+}}
+
 // openTUI mengambil alih koneksi dari `wa sync --follow`, tapi tidak dari TUI lain.
 func openTUI(cmd *cobra.Command, _ []string) error {
 	return contend(cmd, ipc.Request{Cmd: "stop"}, func(dir string, c *wa.Client) error {
@@ -44,6 +58,7 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 		return tui.Run(ctx, tui.Backend{
 			DB:    c.DB,
 			Names: func() (map[string]string, error) { return c.Names(ctx) },
+			Alias: c.Alias,
 			Send: func(chat, text, replyTo string) error {
 				_, err := c.Send(ctx, chat, text, replyTo)
 				return err
@@ -53,6 +68,8 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 			Seen:        *cfg.StatusSeen,
 			SetSeen:     func(on bool) error { return app.SaveStatusSeen(dir, on) },
 			SetReceipts: func(on bool) error { return app.SaveReceipts(dir, on) },
+			Audience:    func() (store.Audience, error) { return c.Audience(ctx) },
+			SetAudience: func(a store.Audience) error { return c.SetAudience(ctx, a) },
 			Version:     cmd.Root().Version,
 			Online:      c.Online,
 			Me:          c.Number() + "@s.whatsapp.net",
@@ -63,7 +80,7 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 			Delete:      func(chat, id string, everyone bool) error { return c.Delete(ctx, chat, id, everyone) },
 			Forward:     func(chat, id, to string) error { return c.Forward(ctx, chat, id, to) },
 			SendFile: func(chat, replyTo string, o tui.Outgoing) error {
-				return c.SendFile(ctx, chat, replyTo, wa.File{Path: o.Path, Caption: o.Caption, Kind: o.Kind, Full: o.Full, Once: o.Once})
+				return c.SendFile(ctx, chat, replyTo, wa.File{Path: o.Path, Caption: o.Caption, Kind: o.Kind, Full: o.Full, Once: o.Once, Voice: o.Voice})
 			},
 			PickFile: func() (string, error) {
 				exe, err := os.Executable()
@@ -73,6 +90,21 @@ func openTUI(cmd *cobra.Command, _ []string) error {
 				out, err := exec.CommandContext(ctx, exe, pickCmd.Name()).Output()
 				return string(out), err
 			},
+			HasImage: app.ClipboardHasImage,
+			PasteImage: func() (string, error) {
+				exe, err := os.Executable()
+				if err != nil {
+					return "", err
+				}
+				out, err := exec.CommandContext(ctx, exe, pasteCmd.Name()).Output()
+				return string(out), err
+			},
+			Vote:         func(chat, id string, option int) error { return c.Vote(ctx, chat, id, option) },
+			SendPoll:     func(chat, replyTo, question string, options []string, many bool) error { return c.SendPoll(ctx, chat, replyTo, question, options, many) },
+			SendContact:  func(chat, replyTo, name, number string) error { return c.SendContact(ctx, chat, replyTo, name, number) },
+			SendPlace:    func(chat, replyTo string, lat, lng float64) error { return c.SendPlace(ctx, chat, replyTo, lat, lng) },
+			SyncChannels: func() error { return c.Channels(ctx) },
+			SyncPosts:    func(chat string) error { return c.Posts(ctx, chat) },
 			About:     func(chat string) (store.About, error) { return c.About(ctx, chat) },
 			Rename:    func(chat, name string) error { return c.RenameGroup(ctx, chat, name) },
 			SetMember: func(chat, who string, in bool) error { return c.SetMember(ctx, chat, who, in) },

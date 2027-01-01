@@ -85,3 +85,37 @@ func TestDigits(t *testing.T) {
 		}
 	}
 }
+
+// Di pesan aslinya, tag cuma berupa "@" dan angka: nomor telepon atau LID.
+func TestTag(t *testing.T) {
+	b := Book{
+		Names: map[string]string{"62811@s.whatsapp.net": "Budi Santoso", "62822@s.whatsapp.net": "~ani\x1b[31m", "777000@lid": "~Tamu"},
+		Alias: func(user string) string {
+			if user == "9990001" {
+				return "62811@s.whatsapp.net"
+			}
+			if user == "9990002" {
+				return "62833@s.whatsapp.net"
+			}
+			return user + "@lid"
+		},
+	}
+	for in, want := range map[string]string{
+		"@9990001 sini":               "<@Budi Santoso> sini",
+		"@62822, @777000!":            "<@~ani[31m>, <@~Tamu>!",
+		"tahu nomornya saja @9990002": "tahu nomornya saja <@+62833>",
+		"tidak dikenal @123456789":    "tidak dikenal @123456789",
+		"a@62811 @semua @12 @62811x":  "a@62811 @semua @12 @62811x", // bukan tag
+		"bersih\x1b[2J":               "bersih[2J",
+	} {
+		if got := b.Text(in, func(s string) string { return "<" + s + ">" }); got != want {
+			t.Errorf("%q jadi %q, mau %q", in, got, want)
+		}
+	}
+	if got := b.Line(store.Message{FromMe: true, Kind: "image", Text: "buat @9990001"}); got != "Gw: [foto] buat @Budi Santoso" {
+		t.Errorf("di CLI: %q", got)
+	}
+	if got := (Book{}).Text("@62811", nil); got != "@62811" {
+		t.Errorf("tanpa kontak: %q", got)
+	}
+}

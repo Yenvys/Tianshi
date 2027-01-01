@@ -7,27 +7,24 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
+	"charm.land/lipgloss/v2"
 
 	"whatsli/internal/book"
 	"whatsli/internal/store"
 )
 
-// about adalah halaman detail yang menutupi isi chat.
+// about adalah halaman yang menutupi isi chat: detail chat itu sendiri, atau satu halaman setelan.
 type about struct {
 	store.About
+	page    string // kosong untuk detail chat, selain itu rowProfil, rowPrivasi, atau rowPilih
 	loaded  bool
 	rows    []entry
 	at, top int
-	photo   *pic // nil kalau tidak ada fotonya
-}
+	photo   *pic // nil kalau layarnya terlalu pendek
 
-// entry adalah satu baris di halaman detail. run nil berarti cuma keterangan.
-type entry struct {
-	item
-	who *store.Member // nil kalau bukan anggota
-	pic *pic          // baris ini potongan ke-row dari foto profilnya
-	row int
+	mode   string          // rowPilih: siapa yang sedang dipilihkan, AudienceExcept atau AudienceOnly
+	picked map[string]bool // rowPilih: yang sudah dicentang
+	filter string
 }
 
 type aboutMsg struct {
@@ -39,7 +36,9 @@ type aboutMsg struct {
 // openAbout membuka halaman detail, atau menutupnya kalau sudah terbuka.
 func (m *model) openAbout() tea.Cmd {
 	if m.about != nil {
-		m.closeAbout()
+		if m.about.page == "" {
+			m.closeAbout()
+		}
 		return nil
 	}
 	if m.chat == "" || m.isStory() {
@@ -48,8 +47,22 @@ func (m *model) openAbout() tea.Cmd {
 	m.forward = store.Message{}
 	m.input.Blur()
 	m.about, m.focus = &about{}, onAbout
-	m.layoutAbout()
 	return tea.Batch(m.loadAbout(), m.loadPhoto())
+}
+
+// leaveAbout mundur satu halaman.
+func (m *model) leaveAbout() tea.Cmd {
+	switch m.about.page {
+	case "":
+		m.closeAbout()
+	case rowPilih:
+		return m.openPage(rowPrivasi)
+	default:
+		if m.focus = onList; !m.wide() || m.folder != rowSetelan { // di Setelan halamannya tetap tampil di samping daftarnya
+			m.about = nil
+		}
+	}
+	return nil
 }
 
 func (m *model) closeAbout() {
@@ -69,7 +82,7 @@ func (m *model) loadAbout() tea.Cmd {
 }
 
 func (m *model) showAbout(msg aboutMsg) {
-	if m.about == nil || msg.chat != m.chat {
+	if m.about == nil || m.about.page != "" || msg.chat != m.chat {
 		return // halamannya sudah ditutup
 	}
 	if msg.err != nil {
@@ -88,62 +101,93 @@ func (m *model) layoutAbout() {
 	if a == nil {
 		return
 	}
-	a.rows = []entry{{item: item{"← Kembali", func() tea.Cmd { m.closeAbout(); return nil }}}}
-	w := max(1, m.paneW()-2)
-	add := func(text string, run func() tea.Cmd) { a.rows = append(a.rows, entry{item: item{text, run}}) }
-	note := func(text string) {
-		text = strings.ReplaceAll(strings.TrimSpace(book.Clean(text)), "\t", "    ")
-		for _, s := range strings.Split(ansi.Wrap(text, w, ""), "\n") {
-			add(s, nil)
-		}
+	id := 0
+	if len(a.rows) > 0 {
+		id = a.rows[a.at].id
 	}
-	if p := a.photo; p != nil && p.cols <= w {
-		for y := range p.rows {
-			a.rows = append(a.rows, entry{pic: p, row: y})
-		}
-		note("")
+	s := &sheet{w: m.sheetW(), airy: m.h >= 34}
+	switch a.page {
+	case rowProfil:
+		m.sheetProfile(s)
+	case rowPrivasi:
+		m.sheetPrivacy(s)
+	case rowPilih:
+		m.sheetPeople(s)
+	default:
+		m.sheetChat(s)
 	}
+	a.rows = s.rows
+	m.settleAbout(id)
+}
+
+func (m *model) sheetChat(s *sheet) {
+	a, name := m.about, m.book.Name(m.chat)
+	s.back(m.leaveAbout)
+	s.photo(a.photo)
+	s.center(bold.Render(name))
 	number, person := strings.CutSuffix(m.chat, "@s.whatsapp.net")
 	switch {
 	case !a.loaded:
-		note("Mengambil detail…")
-	case !strings.HasSuffix(m.chat, "@g.us"):
-		if person {
-			note("Nomor   +" + number)
-		}
-		note("Info    " + cmp.Or(strings.TrimSpace(book.Clean(a.Text)), "kosong atau disembunyikan"))
-	default:
-		if a.Text != "" {
-			note(a.Text)
-			note("")
+		s.center(faint.Render("Mengambil detail…"))
+	case m.isChannel():
+		info := []string{"Channel"}
+		if a.Count > 0 {
+			info = append(info, fmt.Sprintf("%d pengikut", a.Count))
 		}
 		if !a.Created.IsZero() {
-			note("Dibuat  " + date(a.Created))
-			note("")
+			info = append(info, "dibuat "+date(a.Created))
 		}
+		s.center(faint.Render(strings.Join(info, "  •  ")))
+		s.open("Deskripsi", "")
+		if strings.TrimSpace(book.Clean(a.Text)) == "" {
+			s.note("kosong", faint)
+		} else {
+			s.note(a.Text, lipgloss.NewStyle())
+		}
+		s.close()
+	case !strings.HasSuffix(m.chat, "@g.us"):
+		if person && name != "+"+number {
+			s.center(faint.Render("+" + number))
+		}
+		s.open("Info", "")
+		if strings.TrimSpace(book.Clean(a.Text)) == "" {
+			s.note("kosong atau disembunyikan", faint)
+		} else {
+			s.note(a.Text, lipgloss.NewStyle())
+		}
+		s.close()
+	default:
+		about := []string{"Grup", fmt.Sprintf("%d anggota", a.Count)}
+		if !a.Created.IsZero() {
+			about = append(about, "dibuat "+date(a.Created))
+		}
+		s.center(faint.Render(strings.Join(about, "  •  ")))
+		if strings.TrimSpace(book.Clean(a.Text)) != "" {
+			s.open("Deskripsi", "")
+			s.note(a.Text, lipgloss.NewStyle())
+			s.close()
+		}
+		s.open("Kelola", "")
 		if a.CanRename {
-			add("Ganti nama", m.askName)
+			s.button(m.glyph("\uf040", "»"), "Ganti nama", accent2, m.askName)
 		}
 		if a.CanAdd {
-			add("Tambah anggota", m.askMember)
+			s.button(m.glyph("\uf234", "+"), "Tambah anggota", accent2, m.askMember)
 		}
-		add("Keluar dari grup", func() tea.Cmd {
+		s.button(m.glyph("\uf08b", "×"), "Keluar dari grup", red, func() tea.Cmd {
 			chat := m.chat
 			m.confirm(m.rowY(), "Ya, keluar dari grup", "Sudah keluar dari "+m.book.Name(chat), func() error { return m.Leave(chat) })
 			return nil
 		})
-		note("")
-		note(fmt.Sprintf("%d anggota", a.Count))
-		m.layoutMembers()
+		s.close()
+		s.open("Anggota", fmt.Sprint(a.Count))
+		m.sheetMembers(s)
+		s.close()
 	}
-	if a.at = min(a.at, len(a.rows)-1); a.rows[a.at].pic != nil {
-		a.at = 0
-	}
-	m.scrollAbout(0)
 }
 
-// layoutMembers mengurutkan anggota: kita sendiri, admin, lalu sesuai nama. Yang cuma nomor paling akhir.
-func (m *model) layoutMembers() {
+// sheetMembers mengurutkan anggota: kita sendiri, admin, lalu sesuai nama. Yang cuma nomor paling akhir.
+func (m *model) sheetMembers(s *sheet) {
 	type named struct {
 		store.Member
 		rank      int
@@ -165,13 +209,20 @@ func (m *model) layoutMembers() {
 	}
 	slices.SortStableFunc(list, func(a, b named) int { return cmp.Or(a.rank-b.rank, strings.Compare(a.key, b.key)) })
 	for _, x := range list {
-		label := x.name
+		role := ""
 		if x.Owner {
-			label += " · pembuat"
+			role = mine.Render("pembuat")
 		} else if x.Admin {
-			label += " · admin"
+			role = accent2.Render("admin")
 		}
-		m.about.rows = append(m.about.rows, entry{item: item{label, func() tea.Cmd { m.visit(x.JID); return nil }}, who: &x.Member})
+		number := ""
+		if n, ok := strings.CutSuffix(x.JID, "@s.whatsapp.net"); ok && x.name != "+"+n {
+			number = "+" + n
+		}
+		left, under := m.badge(row{face: x.JID, name: x.name}, lipgloss.NewStyle())
+		e := s.choice(func() tea.Cmd { m.visit(x.JID); return nil },
+			spread(left+"  "+lipgloss.NewStyle().Foreground(cBright).Render(x.name), role, s.inner()), under+"  "+faint.Render(number))
+		e.who, e.face = &x.Member, x.JID
 	}
 }
 
@@ -261,84 +312,4 @@ func (m *model) asking() bool { return m.question != "" && m.focus == onQuery }
 // queryLabel adalah tulisan di depan kotak isian satu baris.
 func (m *model) queryLabel() string {
 	return cmp.Or(m.question, "Cari:")
-}
-
-// --- layar, keyboard, dan mouse
-
-func (m *model) viewAbout(out []string) {
-	a, w := m.about, m.paneW()
-	out[0] = " " + bold.Render(m.book.Name(m.chat))
-	for y := 1; y < len(out) && a.top+y-1 < len(a.rows); y++ {
-		i := a.top + y - 1
-		s := " " + fit(a.rows[i].label, max(0, w-2)) + " "
-		if p := a.rows[i].pic; p != nil && a.rows[i].row < len(p.text) {
-			s = " " + p.text[a.rows[i].row]
-		}
-		switch {
-		case i == a.at && m.focus == onAbout:
-			s = pick.Render(s)
-		case a.rows[i].run != nil && a.rows[i].who == nil:
-			s = accent2.Render(s)
-		}
-		out[y] = s
-	}
-}
-
-// rowY adalah baris layar tepat di bawah yang disorot.
-func (m *model) rowY() int { return m.sy(m.about.at - m.about.top + 2) }
-
-func (m *model) stepAbout(n int) {
-	a := m.about
-	a.at = min(max(a.at+n, 0), len(a.rows)-1)
-	for a.rows[a.at].pic != nil { // fotonya dilewati. Baris pertama dan terakhir tidak pernah foto
-		a.at += cmp.Compare(n, 0)
-	}
-	a.top = follow(a.top, a.at, m.h-2, len(a.rows))
-}
-
-func (m *model) scrollAbout(n int) {
-	m.about.top = max(0, min(m.about.top+n, len(m.about.rows)-(m.h-2)))
-}
-
-func (m *model) aboutKey(s string) tea.Cmd {
-	switch s {
-	case "esc":
-		m.closeAbout()
-	case "enter":
-		return m.runAbout()
-	case "m":
-		m.memberMenu()
-	case "pgup":
-		m.stepAbout(2 - m.h)
-	case "pgdown":
-		m.stepAbout(m.h - 2)
-	case "j", "down":
-		m.stepAbout(1)
-	case "k", "up":
-		m.stepAbout(-1)
-	}
-	return nil
-}
-
-func (m *model) runAbout() tea.Cmd {
-	if run := m.about.rows[m.about.at].run; run != nil {
-		return run()
-	}
-	return nil
-}
-
-func (m *model) clickAbout(y int, b tea.MouseButton) tea.Cmd {
-	at := m.about.top + y
-	if at >= len(m.about.rows) {
-		return nil
-	}
-	m.closePrompt()
-	m.focus, m.about.at = onAbout, at
-	switch b {
-	case tea.MouseLeft:
-		return m.runAbout()
-	case tea.MouseRight:
-		m.memberMenu()
-	}
-	return nil
 }

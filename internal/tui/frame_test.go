@@ -29,7 +29,7 @@ func TestBingkai(t *testing.T) {
 				if w > size[0] {
 					t.Fatalf("%v langkah %v: lebar %d\n%q", size, step, w, ansi.Strip(l))
 				}
-				if s := ansi.Strip(l); w == size[0] && (strings.HasSuffix(s, "│") || strings.HasSuffix(s, "╮") || strings.HasSuffix(s, "┤") || strings.HasSuffix(s, "╯")) {
+				if s := ansi.Strip(l); w == size[0] && (strings.HasSuffix(s, "║") || strings.HasSuffix(s, "╗") || strings.HasSuffix(s, "╣") || strings.HasSuffix(s, "╝")) {
 					edges++
 				}
 			}
@@ -42,7 +42,7 @@ func TestBingkai(t *testing.T) {
 
 func TestMenuKiri(t *testing.T) {
 	f := start(t, 120, 30)
-	f.want("menu", true, "Chat", "Status", "Grup", "Kontak", "Setelan", "Tentang", "Keluar", "(251)", pill(1))
+	f.want("menu", true, "Chat", "Status", "Grup", "Kontak", "Setelan", "Keluar", "(251)", pill(1))
 	f.want("isi arsip tidak bocor", false, "halo dari arsip")
 	f.click("Arsip", tea.MouseLeft)
 	f.want("arsip", true, "~Ani", "halo dari arsip")
@@ -68,8 +68,8 @@ func TestMenuKiri(t *testing.T) {
 
 func TestMenuIkon(t *testing.T) { // layar sedang: menunya tinggal ikon
 	f := start(t, 100, 24)
-	f.want("cuma ikon", false, "Setelan", "Tentang")
-	f.want("ikonnya utuh", true, pages[0].icon+" •", pages[4].icon, pages[6].icon) // titik: ada yang belum dibaca
+	f.want("cuma ikon", false, "Setelan", "Keluar ")
+	f.want("ikonnya utuh", true, pages[0].icon+" •", pages[5].icon, pages[6].icon) // titik: ada yang belum dibaca
 	f.click("Arsip", tea.MouseLeft)
 	f.want("arsip", true, "halo dari arsip")
 	f = start(t, 60, 20)
@@ -92,28 +92,64 @@ func TestIsiDaftar(t *testing.T) {
 }
 
 func TestSetelan(t *testing.T) {
-	f := start(t, 120, 30)
+	f := start(t, 120, 40)
+	f.detail = store.About{Name: "Alfa", Text: "sibuk"}
 	f.click("Setelan", tea.MouseLeft)
-	f.want("awal", true, "Centang biru: nyala", "orang tahu gw sudah baca", "Kalau gw lihat: ketahuan", "orang tahu gw melihat")
+	f.want("profil di daftar dan langsung terbuka di kanan", true, "Alfa", "sibuk", "Privasi", "Nomor", "+62800")
+	f.click("Privasi", tea.MouseLeft)
+	f.want("privasi", true, "Centang biru", "Lihat status diam-diam", "Yang bisa melihat status gw")
 	f.err = errors.New("disk penuh")
 	f.click("Centang biru", tea.MouseLeft)
-	f.want("gagal disimpan", true, "Centang biru: nyala", "disk penuh")
+	f.want("gagal disimpan", true, "disk penuh")
+	if !f.Receipts {
+		t.Fatal("berubah padahal gagal disimpan")
+	}
 	f.err = nil
 	f.click("Centang biru", tea.MouseLeft)
-	f.want("dimatikan", true, "Centang biru: mati")
 	f.wantDid("receipts false", "receipts false")
+	f.click("Lihat status diam-diam", tea.MouseLeft)
+	f.wantDid("seen false")
+	if f.Receipts || f.Seen {
+		t.Fatal("tidak berubah")
+	}
 	f.click("Chat", tea.MouseLeft)
+	f.want("halamannya ikut tertutup", false, "Lihat status diam-diam")
 	f.click("Budi", tea.MouseLeft)
 	if fmt.Sprint(f.quiet) != "["+budi+"]" {
 		t.Fatalf("centang biru masih terkirim: %v", f.quiet)
 	}
+
+	// Lewat keyboard: pindah baris mengganti halamannya, Enter masuk, Esc keluar lagi.
+	f.keys("esc", "s")
+	f.want("profil", true, "Nomor")
+	f.keys("j")
+	f.want("privasi", true, "Centang biru")
+	f.keys("enter", "enter")
+	f.wantDid("receipts true")
+	f.keys("esc", "k")
+	f.want("kembali ke daftar", true, "Nomor")
+
+	// Layar sempit cuma muat satu: daftarnya, atau halamannya.
+	f = start(t, 60, 30)
+	f.keys("s")
+	f.want("daftar", false, "Nomor")
+	f.keys("j", "enter")
+	f.want("halaman", true, "Centang biru")
+	f.click("Kembali", tea.MouseLeft)
+	f.want("daftar lagi", false, "Centang biru")
+	f.want("daftar lagi", true, "Privasi")
 }
 
-func TestTentangDanKeluar(t *testing.T) {
-	f := start(t, 120, 30)
-	f.click("Tentang", tea.MouseLeft)
-	f.want("tentang", true, "+62800", "252 pesan")
-	f.keys("esc")
+// Isi halaman Tentang yang dulu sekarang ada di samping judul.
+func TestKepalaDanKeluar(t *testing.T) {
+	f := start(t, 160, 45)
+	head := strings.Join(strings.Split(f.screen(), "\n")[:f.headH()], "\n")
+	for _, s := range []string{"WhatsApp Terminal Client", "Versi 9.9", "+62800", "252 pesan"} {
+		if !strings.Contains(head, s) {
+			t.Fatalf("%q tidak ada di samping judul\n%s", s, head)
+		}
+	}
+	f.want("sudah tidak perlu halamannya", false, "Tentang")
 	x, y := f.at("Keluar ")
 	_, cmd := f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	if !quits(cmd) {
@@ -121,7 +157,7 @@ func TestTentangDanKeluar(t *testing.T) {
 	}
 
 	// Pesan yang belum terkirim: sekali klik cuma memperingatkan.
-	f = start(t, 120, 30)
+	f = start(t, 160, 45)
 	f.outbox = []sentMsg{{}}
 	for i, want := range []bool{false, true} {
 		if _, cmd = f.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}); quits(cmd) != want {
@@ -156,20 +192,41 @@ func TestJam(t *testing.T) {
 }
 
 func TestKompas(t *testing.T) {
-	art := func(f *fake) bool {
+	hasBraille := func(f *fake) bool {
 		return strings.ContainsFunc(f.pane(), func(r rune) bool { return r > 0x2800 && r <= 0x28ff })
 	}
 	f := start(t, 120, 30)
-	f.want("belum ada chat", true, "Pilih chat")
-	if !art(f) {
+	f.want("belum ada chat", true, "Selamat datang di Tianshi", "Pilih chat")
+	if !hasBraille(f) {
 		t.Fatal("kompasnya tidak ada")
 	}
 	f.click("Budi", tea.MouseLeft)
 	f.want("chat terbuka", false, "Pilih chat")
-	if art(f) {
-		t.Fatal("kompasnya menutupi chat")
+	// Wallpaper tetap ada tapi hanya dengan nada redup (wallTones), tidak memakai nada terang.
+	pane := f.pane()
+	for _, bright := range tones[4:] {
+		if strings.Contains(pane, bright) {
+			t.Fatalf("ornamen terang %q masih muncul di area chat", bright)
+		}
 	}
-	if f = start(t, 80, 20); art(f) {
+	if f = start(t, 80, 20); hasBraille(f) {
 		t.Fatalf("dipaksakan di layar kecil\n%s", f.screen())
 	}
+}
+
+// Terminal lama menghitung emoji gabungan per bagian: 🙏🏻 jadi 4 kolom, bukan 2. Baris yang memuatnya tidak boleh bergeser.
+func TestLebarEmojiGabungan(t *testing.T) {
+	f := start(t, 120, 40)
+	all := "❤️ 🙏🏻 👨‍👩‍👧 ❤️‍🔥 👁️‍🗨️ 1️⃣ 🇮🇩 🤷🏻‍♂️ 😀 selesai"
+	f.DB.Save(store.Message{Chat: budi, Sender: budi, ID: "E", TS: time.Now().Unix(), Kind: "text", Text: all})
+	f.do(reloadMsg{})
+	f.click("Budi", tea.MouseLeft)
+	for i, s := range strings.Split(f.View().Content, "\n") {
+		if a, b := ansi.StringWidth(s), ansi.StringWidthWc(s); a != b {
+			t.Errorf("baris %d: %d kolom, di terminal lama %d: %q", i, a, b, ansi.Strip(s))
+		}
+	}
+	f.want("tetap terbaca", true, "🙏", "👨", "selesai")
+	f.do(tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeReset})
+	f.want("terminal baru menampilkan apa adanya", true, all)
 }

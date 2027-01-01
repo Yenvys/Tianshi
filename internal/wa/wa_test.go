@@ -105,7 +105,7 @@ func TestPesanLangsung(t *testing.T) {
 	send(live(budi, budi, "C", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: s("foto")}}))
 	send(live(budi, budi, "D", &waE2E.Message{ViewOnceMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: s("rahasia")}}}}))
 	send(live(budi, budi, "E", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: s("x"), Key: &waCommon.MessageKey{ID: s("A")}}}))
-	send(live(budi, budi, "F", &waE2E.Message{LocationMessage: &waE2E.LocationMessage{}}))
+	send(live(budi, budi, "F", &waE2E.Message{LocationMessage: &waE2E.LocationMessage{Name: s("Monas")}}))
 	send(live(types.StatusBroadcastJID, budi, "S", text("status")))
 	send(live(types.NewJID("1", types.NewsletterServer), budi, "N", text("channel")))
 	eq(t, "pesan", c.rows(t, dump),
@@ -113,7 +113,8 @@ func TestPesanLangsung(t *testing.T) {
 		"62811@s.whatsapp.net|62800@s.whatsapp.net|B|text|ya|A|0",
 		"62811@s.whatsapp.net|62811@s.whatsapp.net|C|image|foto||0",
 		"62811@s.whatsapp.net|62811@s.whatsapp.net|D|viewonce|||0",
-		"62811@s.whatsapp.net|62811@s.whatsapp.net|F|other|||0",
+		"62811@s.whatsapp.net|62811@s.whatsapp.net|F|location|Monas\nhttps://maps.google.com/?q=0.000000,0.000000||0",
+		"1@newsletter|62811@s.whatsapp.net|N|text|channel||0",
 		"status:62811@s.whatsapp.net|62811@s.whatsapp.net|S|text|status||0")
 	eq(t, "media", c.rows(t, `SELECT id FROM messages WHERE media IS NOT NULL ORDER BY id`), "C", "F")
 
@@ -324,8 +325,6 @@ func TestTeksPesanInteraktif(t *testing.T) {
 				Buttons: []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{{Name: s("quick_reply")}}}}}}, "Menu\nPilih satu"},
 		"balasan tombol": {&waE2E.Message{TemplateButtonReplyMessage: &waE2E.TemplateButtonReplyMessage{
 			SelectedID: s("id-1"), SelectedDisplayText: s("Cek saldo"), ContextInfo: quoted}}, "Cek saldo"},
-		"polling": {&waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{Name: s("Makan apa?"), ContextInfo: quoted,
-			Options: []*waE2E.PollCreationMessage_Option{{OptionName: s("Bakso")}, {OptionName: s("Soto")}}}}, "Makan apa?\nBakso\nSoto"},
 	} {
 		kind, text, ctx := content(tc.m)
 		if kind != "other" || text != tc.want || ctx.GetStanzaID() != "Q" || ctx.GetExpiration() != 60 {
@@ -420,6 +419,7 @@ func TestIsiTerusan(t *testing.T) {
 	media, _ := proto.Marshal(&waE2E.Message{
 		MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: []byte("rahasia")},
 		ImageMessage:       &waE2E.ImageMessage{Caption: s("foto"), ContextInfo: &waE2E.ContextInfo{StanzaID: s("lama"), ForwardingScore: proto.Uint32(2)}}})
+	contact, _ := proto.Marshal(contactCard("Budi", "62811"))
 	for _, tc := range []struct {
 		m     store.Message
 		score uint32
@@ -427,6 +427,7 @@ func TestIsiTerusan(t *testing.T) {
 		{store.Message{Kind: "text", Text: "halo"}, 1},
 		{store.Message{Kind: "text", Text: "punya gw", FromMe: true}, 0},
 		{store.Message{Kind: "image", Text: "foto", Media: media}, 3},
+		{store.Message{Kind: "contact", Text: "Budi\n+62811", Media: contact}, 1},
 	} {
 		msg, err := forwarded(tc.m, 60)
 		if err != nil {

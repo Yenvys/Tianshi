@@ -10,7 +10,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"whatsli/internal/book"
 	"whatsli/internal/store"
 )
 
@@ -29,7 +28,7 @@ func (m *model) tick() tea.Cmd {
 
 // ornate: ada ornamen di layar.
 func (m *model) ornate() bool {
-	return m.headH() > 1 || m.artH() > 0 || m.chat == "" && !m.searching && m.wide() && m.compassW() > 0
+	return m.headH() > 1 || m.artH() > 0 || m.chat == "" && m.about == nil && !m.searching && m.wide() && m.compassW() > 0
 }
 
 // playing: status yang terbuka sedang berjalan sendiri.
@@ -180,7 +179,7 @@ func (m *model) layoutStory() {
 		m.lines[1].text = ansi.Truncate(faint.Render(strings.Join(info, "  •  ")), w, "")
 	}
 
-	body := book.Clean(x.Text)
+	body := m.book.Text(x.Text, nil)
 	wrap := func(width int) []string {
 		if strings.TrimSpace(body) == "" {
 			return nil
@@ -189,7 +188,7 @@ func (m *model) layoutStory() {
 	}
 	if !opens(x.Kind) || x.Kind == "audio" || x.Revoked { // tulisan besar di atas warna
 		if x.Kind != "text" {
-			body = book.Body(x)
+			body = m.book.Body(x)
 		}
 		if x.Kind == "audio" {
 			if p := m.picFor(x, 1, 1); p != nil {

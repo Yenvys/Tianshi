@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -37,28 +38,64 @@ func (m *model) gotSelf(r selfMsg) {
 	if m.fail(r.err); r.err == nil {
 		m.self = &r.about
 		m.buildRows()
+		m.layoutAbout()
 	}
 }
 
-func (m *model) profileRows() []row {
-	name, info := "memuat…", "memuat…"
-	if m.self != nil {
-		name = cmp.Or(oneLine(book.Clean(m.self.Name)), "belum ada")
-		info = cmp.Or(oneLine(book.Clean(m.self.Text)), "kosong")
+// openPage membuka satu halaman setelan di tempat isi chat.
+func (m *model) openPage(id string) tea.Cmd {
+	m.forward, m.searching, m.hits = store.Message{}, false, nil
+	m.about = &about{page: id}
+	m.layoutAbout()
+	if id == rowProfil {
+		return tea.Batch(m.loadSelf(), m.loadPhoto())
 	}
-	return []row{
-		{id: rowPhoto, face: m.Me, name: "Foto profil", text: "ganti atau hapus"},
-		{id: rowName, name: "Nama: " + name, text: "ganti nama profil"},
-		{id: rowInfo, name: "Info: " + info, text: "ganti info profil"},
-	}
+	return m.loadAudience()
 }
 
-func (m *model) photoMenu() tea.Cmd {
-	m.show(m.paneX()+4, m.sy(1), 0, item{"Pilih foto…", m.pickPhoto}, item{"Hapus foto", func() tea.Cmd {
-		m.confirm(m.sy(1), "Ya, hapus foto profil", "Foto profil dihapus", func() error { return m.SetPhoto("") })
+// peek menampilkan halaman untuk baris Setelan yang ditunjuk, kalau tempatnya ada.
+func (m *model) peek() tea.Cmd {
+	if m.folder != rowSetelan || !m.wide() || m.about != nil && m.about.page == m.cur {
 		return nil
-	}}, item{label: "Batal"})
-	return nil
+	}
+	return m.openPage(m.cur)
+}
+
+// profile mengembalikan nama dan info profil sendiri yang siap ditampilkan.
+func (m *model) profile() (name, info string) {
+	if m.self == nil {
+		return "memuat…", "memuat…"
+	}
+	return cmp.Or(oneLine(book.Clean(m.self.Name)), "belum ada nama"), cmp.Or(oneLine(book.Clean(m.self.Text)), "info kosong")
+}
+
+func (m *model) sheetProfile(s *sheet) {
+	name, info := m.profile()
+	number, _, _ := strings.Cut(m.Me, "@")
+	if !m.wide() {
+		s.back(m.leaveAbout)
+	}
+	s.photo(m.about.photo)
+	ask := func(what string, limit int, old func() string, save func(string) error) func() tea.Cmd {
+		return func() tea.Cmd {
+			if m.self == nil { // belum termuat, jadi isi lamanya belum diketahui
+				return m.loadSelf()
+			}
+			return m.askProfile(what, old(), limit, save)
+		}
+	}
+	s.open("Profil", "kelihatan ke semua orang")
+	s.field(m.glyph("\uf007", "»"), "Nama", name, ask("Nama", maxName, func() string { return m.self.Name }, m.SetName))
+	s.field(m.glyph("\uf05a", "»"), "Info", info, ask("Info", maxInfo, func() string { return m.self.Text }, m.SetInfo))
+	s.field(m.glyph("\uf095", "#"), "Nomor", "+"+number, nil)
+	s.close()
+	s.open("Foto", "")
+	s.button(m.glyph("\uf030", "»"), "Ganti foto", accent2, m.pickPhoto)
+	s.button(m.glyph("\uf1f8", "×"), "Hapus foto", red, func() tea.Cmd {
+		m.confirm(m.rowY(), "Ya, hapus foto profil", "Foto profil dihapus", func() error { return m.SetPhoto("") })
+		return nil
+	})
+	s.close()
 }
 
 func (m *model) pickPhoto() tea.Cmd {

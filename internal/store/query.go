@@ -19,11 +19,18 @@ const (
 
 // Chats mengurutkan yang disematkan lalu yang terbaru di atas, dan yang diarsipkan di bawah.
 func (db *DB) Chats() ([]Chat, error) {
+	return db.talks(`last_ts > 0 AND jid NOT LIKE 'status:%' AND jid NOT LIKE '%@newsletter'`)
+}
+
+// Channels mengembalikan channel yang diikuti, yang terbaru di atas.
+func (db *DB) Channels() ([]Chat, error) { return db.talks(`jid LIKE '%@newsletter'`) }
+
+func (db *DB) talks(where string) ([]Chat, error) {
 	return db.chats(`SELECT jid, name, last_ts, unread, pinned, archived, muted_until, ephemeral_secs,
 		coalesce(m.id, ''), coalesce(sender_jid, ''), coalesce(from_me, 0), coalesce(kind, ''), coalesce(substr(text, 1, 200), ''), coalesce(revoked, 0), 0
 		FROM chats LEFT JOIN messages m ON m.rowid = (SELECT rowid FROM messages
 			WHERE chat_jid = jid AND (expires_ts = 0 OR expires_ts > ?) ORDER BY ts DESC, rowid DESC LIMIT 1)
-		WHERE last_ts > 0 AND jid NOT LIKE 'status:%' ORDER BY archived, pinned DESC, last_ts DESC`, time.Now().Unix())
+		WHERE `+where+` ORDER BY archived, pinned DESC, last_ts DESC`, time.Now().Unix())
 }
 
 // Stories mengembalikan orang yang statusnya masih ada, yang terbaru di atas. Unread adalah jumlah yang belum dilihat.
@@ -60,7 +67,7 @@ func (db *DB) EphemeralSecs(chat string) (secs int64, known bool, err error) {
 }
 
 func (db *DB) CountMessages() (n int, err error) {
-	err = db.QueryRow(`SELECT count(*) FROM messages WHERE chat_jid NOT LIKE 'status:%'`).Scan(&n)
+	err = db.QueryRow(`SELECT count(*) FROM messages WHERE chat_jid NOT LIKE 'status:%' AND chat_jid NOT LIKE '%@newsletter'`).Scan(&n)
 	return n, err
 }
 
@@ -74,13 +81,20 @@ func (db *DB) Page(chat string, skip, n int) ([]Message, error) {
 	return db.page(`chat_jid = ?`, skip, n, chat)
 }
 
+// Pins mengembalikan pesan yang sedang disematkan di satu chat, yang terbaru di atas.
+func (db *DB) Pins(chat string) ([]Message, error) {
+	out, err := db.messages(`chat_jid = ? AND pinned_until > 0 AND pinned_until > ?`, 3, chat, time.Now().Unix()) // batas dari WhatsApp juga tiga
+	slices.Reverse(out)
+	return out, err
+}
+
 // Search mencari pesan yang memuat semua kata (atau awalannya), urut lama ke baru. chat kosong berarti semua chat.
 func (db *DB) Search(words, chat string, n int) ([]Message, error) {
 	var q []string
 	for _, w := range strings.Fields(words) {
 		q = append(q, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`) // dikutip supaya bukan sintaks FTS
 	}
-	return db.messages(`rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND ? IN ('', chat_jid) AND chat_jid NOT LIKE 'status:%'`, n, strings.Join(q, " "), chat)
+	return db.messages(`rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND ? IN ('', chat_jid) AND chat_jid NOT LIKE 'status:%' AND chat_jid NOT LIKE '%@newsletter'`, n, strings.Join(q, " "), chat)
 }
 
 func (db *DB) messages(where string, n int, args ...any) ([]Message, error) {
@@ -134,7 +148,16 @@ func (db *DB) Get(chat, id string) (m Message, ok bool, err error) {
 
 // Reactions mengembalikan siapa saja yang memberi reaksi ke satu pesan.
 func (db *DB) Reactions(chat, id string) (out []Reaction, err error) {
-	rows, err := db.Query(`SELECT msg_id, sender_jid, emoji, ts FROM reactions WHERE chat_jid = ? AND msg_id = ? AND emoji <> '' ORDER BY ts`, chat, id)
+	return db.reactions(`SELECT msg_id, sender_jid, emoji, ts FROM reactions WHERE chat_jid = ? AND msg_id = ? AND emoji <> '' ORDER BY ts`, chat, id)
+}
+
+// Votes mengembalikan pilihan tiap orang di satu polling, tanpa yang sudah mencabutnya.
+func (db *DB) Votes(chat, id string) (out []Reaction, err error) {
+	return db.reactions(`SELECT msg_id, sender_jid, choice, ts FROM votes WHERE chat_jid = ? AND msg_id = ? AND choice <> '' ORDER BY ts`, chat, id)
+}
+
+func (db *DB) reactions(q, chat, id string) (out []Reaction, err error) {
+	rows, err := db.Query(q, chat, id)
 	if err != nil {
 		return nil, err
 	}
@@ -176,38 +199,38 @@ func (db *DB) SetStatus(chat, id string, status int, ts int64) error {
 	return err
 }
 
-// Retext mengisi teks pesan `other` yang tersimpan sebelum whatsli bisa membacanya. Cuma jalan sekali per database.
-func (db *DB) Retext(text func(media []byte) string) error {
+// Retext membaca ulang jenis dan teks pesan `other` yang tersimpan sebelum whatsli mengenalnya. Cuma jalan sekali per database.
+func (db *DB) Retext(read func(media []byte) (kind, text string)) error {
 	var done int
-	if err := db.QueryRow(`SELECT count(*) FROM meta WHERE key = 'retext'`).Scan(&done); err != nil || done > 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM meta WHERE key = 'retext' AND value = '2'`).Scan(&done); err != nil || done > 0 {
 		return err
 	}
 	return db.tx(func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT rowid, media FROM messages WHERE kind = 'other' AND text = '' AND media IS NOT NULL`)
+		rows, err := tx.Query(`SELECT rowid, media FROM messages WHERE kind = 'other' AND media IS NOT NULL`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		found := map[int64]string{}
+		found := map[int64][2]string{}
 		for rows.Next() {
 			var id int64
 			var media []byte
 			if err := rows.Scan(&id, &media); err != nil {
 				return err
 			}
-			if t := text(media); t != "" {
-				found[id] = t
+			if kind, text := read(media); kind != "" {
+				found[id] = [2]string{kind, text}
 			}
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		for id, t := range found {
-			if _, err := tx.Exec(`UPDATE messages SET text = ? WHERE rowid = ?`, t, id); err != nil {
+		for id, f := range found {
+			if _, err := tx.Exec(`UPDATE messages SET kind = ?, text = ? WHERE rowid = ?`, f[0], f[1], id); err != nil {
 				return err
 			}
 		}
-		_, err = tx.Exec(`INSERT INTO meta VALUES ('retext', '1') ON CONFLICT DO NOTHING`)
+		_, err = tx.Exec(`INSERT INTO meta VALUES ('retext', '2') ON CONFLICT DO UPDATE SET value = excluded.value`)
 		return err
 	})
 }

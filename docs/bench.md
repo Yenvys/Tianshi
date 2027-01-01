@@ -18,6 +18,10 @@ Diukur 31 Desember 2026 di Windows 11 dengan binary rilis (`-ldflags "-s -w"`). 
 | Chat terbuka, 150x45, 12 detik (data buatan) | 15,3 MB, CPU 30 ms per detik, 3 KB per detik ke terminal | < 20 MB |
 | Chat berisi foto, video, dan stiker yang langsung tampil (data buatan) | 17,6 MB, CPU 38 ms per detik, 3 KB per detik ke terminal | < 20 MB |
 | Dua keadaan di atas waktu jendelanya tidak aktif (data buatan) | 11,2-13,8 MB, CPU 0 ms | < 20 MB, ~0% |
+| Logo dan judul baru, belum ada chat terbuka, 150x45, 12 detik (data buatan, diukur bersamaan dengan tiga baris di bawah) | 16,1 MB, CPU 57 ms per detik, 39 KB per detik ke terminal | < 20 MB |
+| Chat grup dengan foto pengirim (data buatan) | 16,0 MB, CPU 25 ms per detik, 5 KB per detik ke terminal | < 20 MB |
+| Chat berisi media dengan gelembung baru (data buatan) | 18,3 MB, CPU 43 ms per detik, 5 KB per detik ke terminal | < 20 MB |
+| Halaman Setelan (data buatan) | 16,0 MB, CPU 35 ms per detik, 5 KB per detik ke terminal | < 20 MB |
 | Foto terbuka lalu diam (data buatan) | 10,3 MB, CPU 0 ms | < 20 MB, ~0% |
 | Video 480x848 dengan blok warna, 10 gambar per detik, 8 detik (data buatan) | 11,5 MB, CPU 0,53 detik. `ffmpeg` terpisah: 44 MB, sekitar 0,2 detik CPU per detik | - |
 | Video 480x848 dengan Sixel, 15 gambar per detik, 8 detik (gambar uji yang ramai) | 16,4 MB, CPU 1,17 detik, sekitar 2 MB per detik ke terminal | - |

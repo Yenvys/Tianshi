@@ -119,15 +119,17 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 ## 6. TUI
 
 ```
-> Tianshi v0.1.0                                  ● Tersambung • 12:47
+  (logo)  T I A N S H I  │ WhatsApp Terminal Client  ● Tersambung
+          (huruf besar)  │ Versi, nomor, jumlah pesan
+────────────────────────────────✦─────────────────────────────────
 ╭──────────────╮╭───────────────────┬──────────────────────────────╮
-│ Chat     (3) ││ Chat Terbaru  ✦ 3 │ Budi                         │
+│ Chat     (3) ││ Chat Terbaru  ✦ 3 │ ◉ Keluarga                   │
 │ Status       │├───────────────────┼──────────────────────────────┤
-│ Grup         ││ ■   Arsip         │  jadi ntar malem?  12:55     │
-│ Kontak       ││     39 chat     2 │                              │
+│ Grup         ││ ■   Arsip         │ ◉  Ani                       │
+│ Kontak       ││     39 chat     2 │    @Budi ntar malem? 12:55   │
 │ Setelan      ││ ◉   Budi    12:58 │         jadi, jam 8 12:58 ✓✓ │
-│ Tentang      ││     jadi, jam 8   │────────────────────[+ File]──│
-│ Keluar       ││ ◉   Keluarga 12:40│ > ketik pesan...             │
+│ Keluar       ││     jadi, jam 8   │────────────────────[+ File]──│
+│              ││ ◉   Keluarga 12:40│ > ketik pesan...             │
 │              ││     Ani: rapat  3 │                              │
 ╰──────────────╯╰───────────────────┴──────────────────────────────╯
  [ i ] tulis   [ / ] cari   [ q ] keluar
@@ -136,16 +138,20 @@ Skema lengkap ada di `internal/store/schema.sql`. Versinya dicatat di `PRAGMA us
 - `j`/`k` gerak, `Enter` buka, `i` tulis, `Esc` kembali, `/` cari, `m` menu pesan, `G` ke pesan terbaru, `q` keluar.
 - Saat menulis: `Enter` kirim, `Shift+Enter` baris baru. Banyak terminal Windows membuang Shift-nya, jadi tombolnya juga ditanyakan langsung ke Windows. `Alt+Enter` ikut diterima karena VS Code sering diatur mengirim Shift+Enter dalam bentuk itu.
 - Di daftar: `Tab` pindah halaman, `c` kontak, `s` setelan. Arsip adalah baris paling atas di daftar chat, `Esc` atau klik judulnya untuk kembali.
-- Pesan sendiri di kanan, orang lain di kiri. Nama pengirim cuma ditulis di grup.
+- Pesan sendiri di kanan, orang lain di kiri. Di grup, foto dan nama pengirimnya ada di pesan pertama dari tiap rentetan. Ujung gelembung dibulatkan kalau isi layarnya minimal 24 baris.
+- Tag di isi pesan ditulis dengan nama orangnya: nama di kontak, kalau tidak ada nama buatannya sendiri (`~`). Yang tidak dikenal dibiarkan angkanya. `--json` tetap mengeluarkan isi aslinya.
+- Detail grup, Profil, dan Privasi memakai halaman yang sama, yaitu kotak-kotak di tempat isi chat (`internal/tui/sheet.go`).
+- Halaman Privasi, dari Setelan atau halaman Status: centang biru, lihat status diam-diam, dan siapa yang bisa melihat status kita.
 - Foto, stiker, dan video langsung tampil di chat. Selama belum terunduh yang tampil versi buramnya, dan tempatnya sudah pas sejak awal supaya isi chat tidak meloncat.
 - Status tampil satu per satu dan jalan sendiri: 5 detik untuk foto dan teks, sepanjang videonya untuk video. `←` `→` atau klik kiri/kanan untuk pindah, `Spasi` untuk jeda. Yang ditandai sudah dilihat cuma yang benar-benar tampil.
 - Jumlah pesan baru ada di tiap chat, di menu kiri, dan di judul tab.
 - Mouse: klik buka chat, klik foto untuk memperbesar, klik video, stiker, atau suara untuk memutar, scroll, klik kanan buka menu pesan, tarik untuk memblok teks lalu `Ctrl+Shift+C`.
 - Pesan dikirim satu per satu supaya urutannya tidak tertukar. Yang gagal kembali ke kotak tulis.
 - Chat ditandai dibaca hanya kalau pesan terbarunya kelihatan dan jendelanya sedang aktif.
-- Ukuran layar: menu lengkap mulai 110 kolom, tinggal ikon di bawahnya. Di bawah 80 kolom satu panel saja, dan di bawah 50 kolom atau 16 baris tanpa bingkai. Judul besar muncul mulai 100 kolom dan 34 baris.
+- Ukuran layar: menu lengkap mulai 110 kolom, tinggal ikon di bawahnya. Di bawah 80 kolom satu panel saja, dan di bawah 50 kolom atau 16 baris tanpa bingkai. Judul besar muncul mulai 100 kolom dan 34 baris, logonya mulai 116 kolom.
 - Ikon butuh Nerd Font. Di terminal VS Code dipakai simbol biasa.
-- Ornamennya huruf braille berwarna yang dihitung sesuai ukuran layar (`internal/tui/art.go`), 48 gambar yang berulang tanpa sambungan.
+- Ornamennya huruf braille berwarna yang dihitung sesuai ukuran layar (`internal/tui/art.go`), 48 gambar yang berulang tanpa sambungan. Tentakel dan kompasnya mengambil rujukan Lord of the Mysteries.
+- Emoji gabungan (warna kulit, keluarga) disederhanakan jadi emoji dasarnya di terminal yang menghitung tiap bagiannya sendiri, misalnya VS Code. Tanpa itu garis tepinya bergeser.
 
 ## 7. Aturan hemat resource
 
@@ -233,6 +239,7 @@ Urutan disesuaikan kebutuhan:
 - [x] Desain sendiri: gaya Tianshi, ungu di atas hampir hitam, dengan menu kiri dan daftar chat dua baris.
 - [x] Seperti WhatsApp: gelembung kiri-kanan, media langsung tampil, foto profil, status satu per satu dengan cincin, dan arsip di dalam daftar chat.
 - [x] Ubah profil dari Setelan: foto, nama, dan info.
+- [x] Tag jadi nama, foto di samping nama pengirim, halaman info dan setelan berbentuk kotak, dan privasi status dari Setelan.
 
 ## 9. Risiko
 
@@ -255,13 +262,13 @@ Urutan disesuaikan kebutuhan:
 | Riwayat saat login pertama | Terbaru saja, bukan full sync |
 | Chat yang disimpan | Pribadi dan grup. Channel dibuang |
 | Centang biru saat chat dibuka | Ya, bisa dimatikan di `config.json` dengan `{"centang_biru": false}` |
-| Orang tahu statusnya dilihat | Ya, bisa diganti dari halaman status. Disimpan sebagai `lihat_status` di `config.json`, terpisah dari centang biru. Kalau belum pernah diganti, ikut centang biru |
-| Yang bisa melihat status kita | Ikut setelan privasi status di HP |
+| Orang tahu statusnya dilihat | Ya, bisa diganti dari halaman Privasi. Disimpan sebagai `lihat_status` di `config.json`, terpisah dari centang biru. Kalau belum pernah diganti, ikut centang biru |
+| Yang bisa melihat status kita | Setelan yang sama dengan di HP, bisa diubah dari halaman Privasi. whatsmeow cuma bisa membacanya, jadi permintaan ubahnya disusun sendiri dan hasilnya dibaca ulang. Status tidak dipasang kalau daftar yang dikecualikan memakai LID, karena whatsmeow akan tetap mengirim ke orang itu |
 | Tombol kirim | `Enter` kirim, `Shift+Enter` baris baru |
 | Mouse di TUI | Dipakai, termasuk menu klik kanan seperti WhatsApp |
 | Warna | Warna sendiri, termasuk latar, yang dikembalikan ke warna terminal saat keluar |
 | Nama di layar | Tianshi. Perintahnya tetap `wa`, dan nama proyek serta folder datanya tetap whatsli |
-| Foto profil di daftar | Tampil kalau terminalnya mendukung Sixel. Selain itu, dan di VS Code, inisial |
+| Foto profil di daftar dan di gelembung | Tampil kalau terminalnya mendukung Sixel. Selain itu, dan di VS Code, inisial |
 | Mengubah profil sendiri | Selalu ditanya dulu dengan Batal yang tersorot, karena kelihatan ke semua orang |
 | Siapa yang sudah melihat status kita, dan membalas status | Belum ada |
 | Tampil "online" saat TUI terbuka | Tidak. Setelah konek kirim `unavailable` sekali supaya nama tetap muncul di orang lain |

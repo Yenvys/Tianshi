@@ -14,8 +14,8 @@ import (
 
 // Outgoing adalah satu file yang mau dikirim, beserta cara mengirimnya.
 type Outgoing struct {
-	Path, Kind, Caption string // Kind: image, video, atau doc
-	Full, Once          bool   // kualitas asli, sekali lihat
+	Path, Kind, Caption string // Kind: image, video, audio, atau doc
+	Full, Once, Voice   bool   // kualitas asli, sekali lihat, pesan suara (PTT)
 }
 
 // attachment adalah file yang sudah dipilih tapi belum dikirim. Teks di kotak tulis jadi caption-nya.
@@ -62,11 +62,20 @@ func newAttachment(path, raw string) (*attachment, error) {
 	return &attachment{path, media.Kind(path), size, raw}, nil
 }
 
-func (m *model) canWrite() bool { return m.chat != "" && (!m.isStory() || m.chat == store.Story+m.Me) }
+func (m *model) canWrite() bool {
+	return m.chat != "" && !m.isChannel() && (!m.isStory() || m.chat == store.Story+m.Me)
+}
+
+func (m *model) readOnlyMsg() string {
+	if m.isChannel() {
+		return "channel cuma bisa dibaca"
+	}
+	return readOnly
+}
 
 func (m *model) attachFile(path, raw string) {
 	if !m.canWrite() {
-		m.notice = readOnly
+		m.notice = m.readOnlyMsg()
 		return
 	}
 	a, err := newAttachment(path, raw)
@@ -74,7 +83,7 @@ func (m *model) attachFile(path, raw string) {
 		m.fail(err)
 		return
 	}
-	if a.kind == "doc" && m.isStory() {
+	if (a.kind == "doc" || a.kind == "audio") && m.isStory() {
 		m.notice = "Status cuma bisa foto atau video"
 		return
 	}
@@ -101,19 +110,21 @@ func (m *model) pickFile() tea.Cmd {
 // askFile menanyakan cara mengirimnya. Belum ada yang terkirim sampai salah satunya dipilih.
 func (m *model) askFile(caption string) {
 	a := *m.attach
-	as := func(label, kind string, full, once bool) item {
-		return item{label, func() tea.Cmd { return m.post(caption, &Outgoing{a.path, kind, caption, full, once}) }}
+	as := func(label, kind string, full, once, voice bool) item {
+		return item{label, func() tea.Cmd { return m.post(caption, &Outgoing{a.path, kind, caption, full, once, voice}) }}
 	}
-	full := as("Kualitas asli", a.kind, true, false)
+	full := as("Kualitas asli", a.kind, true, false, false)
 	var items []item
 	switch {
 	case m.isStory():
-		items = []item{as("Pasang, kelihatan ke kontak", a.kind, false, false), full}
+		items = []item{as("Pasang, kelihatan ke kontak", a.kind, false, false, false), full}
 	case a.kind == "doc":
-		items = []item{as("Kirim dokumen", "doc", false, false)}
+		items = []item{as("Kirim dokumen", "doc", false, false, false)}
+	case a.kind == "audio":
+		items = []item{as("Kirim pesan suara", "audio", false, false, true), as("Kirim audio", "audio", false, false, false), as("Sebagai dokumen", "doc", false, false, false)}
 	default:
 		label := map[string]string{"image": "Kirim foto", "video": "Kirim video"}[a.kind]
-		items = []item{as(label, a.kind, false, false), full, as("Sekali lihat", a.kind, false, true), as("Sebagai dokumen", "doc", false, false)}
+		items = []item{as(label, a.kind, false, false, false), full, as("Sekali lihat", a.kind, false, true, false), as("Sebagai dokumen", "doc", false, false, false)}
 	}
 	if a.raw != "" && caption == "" && !m.isStory() {
 		items = append(items, item{"Kirim alamatnya sebagai teks", func() tea.Cmd { return m.post(a.raw, nil) }})
@@ -122,13 +133,17 @@ func (m *model) askFile(caption string) {
 }
 
 // ask membuka pilihan tepat di atas kotak tulis, supaya yang mau dikirim tetap kelihatan.
-func (m *model) ask(items ...item) { m.show(m.paneX()+2, m.sy(m.bodyH())-len(items)-1, 0, items...) }
+func (m *model) ask(items ...item) {
+	m.show(m.paneX()+2, m.sy(m.pinH()+m.bodyH())-len(items)-1, 0, items...)
+}
 
 // hint menyesuaikan petunjuk di kotak tulis yang kosong.
 func (m *model) hint() {
 	switch {
 	case m.attach != nil:
 		m.input.Placeholder = "caption, boleh kosong..."
+	case m.isChannel():
+		m.input.Placeholder = "channel cuma bisa dibaca"
 	case !m.isStory():
 		m.input.Placeholder = "ketik pesan..."
 	case m.canWrite():

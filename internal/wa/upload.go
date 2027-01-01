@@ -20,14 +20,15 @@ import (
 // File adalah satu file di komputer ini yang mau dikirim.
 type File struct {
 	Path, Caption string
-	Kind          string // image, video, atau doc
+	Kind          string // image, video, audio, atau doc
 	Full          bool   // foto dan video tidak dikecilkan
 	Once          bool   // foto dan video sekali lihat
+	Voice         bool   // audio dikirim sebagai pesan suara (PTT)
 }
 
 // SendFile mengolah, mengunggah, lalu mengirim satu file.
 func (c *Client) SendFile(ctx context.Context, chat, replyTo string, f File) error {
-	if to, err := address(chat); err == nil && to == types.StatusBroadcastJID && f.Kind == "doc" {
+	if to, err := address(chat); err == nil && to == types.StatusBroadcastJID && (f.Kind == "doc" || f.Kind == "audio") {
 		return errors.New("status cuma bisa foto atau video")
 	}
 	to, info, err := c.outgoing(ctx, chat, replyTo)
@@ -47,12 +48,16 @@ func (c *Client) SendFile(ctx context.Context, chat, replyTo string, f File) err
 		tmp.Close()
 		path = tmp.Name()
 		defer os.Remove(path)
-		if f.Kind == "image" {
+		switch f.Kind {
+		case "image":
 			kind = whatsmeow.MediaImage
 			r, err = media.Photo(ctx, f.Path, path, f.Full)
-		} else {
+		case "video":
 			kind = whatsmeow.MediaVideo
 			r, err = media.Video(ctx, f.Path, path, f.Full)
+		case "audio":
+			kind = whatsmeow.MediaAudio
+			r, err = media.Audio(ctx, f.Path, path, f.Voice)
 		}
 		if err != nil {
 			return err
@@ -88,6 +93,14 @@ func fileMessage(f File, up whatsmeow.UploadResponse, r media.Ready, info *waE2E
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: &up.FileLength,
 			MediaKeyTimestamp: now, Mimetype: proto.String("video/mp4"), Width: w, Height: h, JPEGThumbnail: r.Thumb, Caption: caption, ContextInfo: info, ViewOnce: &f.Once,
 			Seconds: proto.Uint32(uint32(r.Secs)), StreamingSidecar: up.StreamingSidecar}
+	case "audio":
+		typ := "audio/mp4"
+		if f.Voice {
+			typ = "audio/ogg; codecs=opus"
+		}
+		msg.AudioMessage = &waE2E.AudioMessage{
+			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: &up.FileLength,
+			MediaKeyTimestamp: now, Mimetype: &typ, Seconds: proto.Uint32(uint32(r.Secs)), PTT: &f.Voice, ContextInfo: info}
 	default:
 		name, typ := filepath.Base(f.Path), mime.TypeByExtension(filepath.Ext(f.Path))
 		if typ == "" {

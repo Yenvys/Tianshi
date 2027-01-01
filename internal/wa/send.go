@@ -41,7 +41,11 @@ func (c *Client) outgoing(ctx context.Context, chat, replyTo string) (to types.J
 		if !c.wm.WaitForConnection(30 * time.Second) {
 			return to, nil, errOffline
 		}
-		return types.StatusBroadcastJID, nil, nil
+		who, err := c.wm.GetStatusPrivacy(ctx)
+		if err != nil {
+			return to, nil, fmt.Errorf("cek siapa yang bisa melihat: %w", err)
+		}
+		return types.StatusBroadcastJID, nil, leaks(who[0])
 	}
 	to, secs, err := c.recipient(ctx, chat)
 	if err != nil {
@@ -168,6 +172,9 @@ func (c *Client) MarkRead(ctx context.Context, chat, upto string, notify bool) e
 		ch, sender := origin(m)
 		ids[from{ch, sender}] = append(ids[from{ch, sender}], m.ID)
 	}
+	if isChannel(chat) { // tidak ada yang perlu diberi tahu
+		clear(ids)
+	}
 	typ := types.ReceiptTypeRead
 	if !notify {
 		typ = types.ReceiptTypeReadSelf // cuma memberi tahu HP kita sendiri
@@ -214,6 +221,11 @@ func (c *Client) Names(ctx context.Context) (map[string]string, error) {
 	}
 	names[c.canon(c.wm.Store.GetJID())] = "Gw"
 	return names, nil
+}
+
+// Alias mengembalikan JID orang di balik "@angka" di isi pesan. Angkanya bisa LID, bisa nomor telepon.
+func (c *Client) Alias(user string) string {
+	return c.canon(types.NewJID(user, types.HiddenUserServer))
 }
 
 // Number adalah nomor yang sedang login, kosong kalau belum login.
