@@ -619,14 +619,14 @@ func (m *model) viewContent() []string {
 			}
 		}
 		rendered := " " + l.text
+		if bg != "" && !m.selecting() {
+			prevFace := at > 0 && m.lines[at-1].face != "" && m.lines[at-1].msg == l.msg
+			rendered = m.cachedWall(y, rendered, bg, w, l, prevFace)
+		}
 		if l.msg >= 0 && m.msgs[l.msg].ID == m.sel && !m.isStory() { // tepat di kiri gelembungnya
 			s := fit(rendered, w)
 			put(y+1+off, ansi.Cut(s, 0, l.left)+accent2.Render(cmp.Or(l.mark, "▐"))+ansi.Cut(s, l.left+1, w))
 			continue
-		}
-		if bg != "" && !m.selecting() {
-			prevFace := at > 0 && m.lines[at-1].face != ""
-			rendered = m.cachedWall(y, rendered, bg, w, l, prevFace)
 		}
 		put(y+1+off, rendered)
 	}

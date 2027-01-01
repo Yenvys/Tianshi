@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -52,8 +53,9 @@ func (m *model) cardLines(x store.Message, limit int, dim lipgloss.Style, inset 
 		if ext == "" || len(ext) > 6 {
 			ext = "FILE"
 		}
+		bar := lipgloss.NewStyle().Foreground(docColor(ext)).Render("▌") + " "
 		tag := docBadge(ext).Render(" " + ext + " ")
-		add(tag + "  " + bold.Render(ansi.Truncate(name, max(1, limit-len(ext)-4), "…")))
+		add(bar + tag + "  " + bold.Render(ansi.Truncate(name, max(1, limit-len(ext)-6), "…")))
 		var meta []string
 		if info.Size > 0 {
 			meta = append(meta, formatSize(info.Size))
@@ -62,7 +64,7 @@ func (m *model) cardLines(x store.Message, limit int, dim lipgloss.Style, inset 
 			meta = append(meta, fmt.Sprintf("%d hal.", info.Pages))
 		}
 		meta = append(meta, "Simpan: m")
-		add(dim.Render(strings.Join(meta, "  •  ")))
+		add(bar + dim.Render(strings.Join(meta, "  ·  ")))
 		if caption := strings.TrimSpace(book.Clean(x.Text)); caption != "" && caption != name {
 			out = append(out, written(m.book.Text(caption, fenceTag), limit, dim, inset)...)
 		}
@@ -198,43 +200,52 @@ func (m *model) pollChoices(x store.Message) []item {
 	return append(out, item{label: "Batal"})
 }
 
-func docBadge(ext string) lipgloss.Style {
-	bg := cBadge
+func docColor(ext string) color.Color {
 	switch ext {
 	case "PDF":
-		bg = lipgloss.Color("#b84360")
+		return lipgloss.Color("#b84360")
 	case "DOC", "DOCX", "ODT":
-		bg = lipgloss.Color("#3b6fb6")
+		return lipgloss.Color("#3b6fb6")
 	case "XLS", "XLSX", "CSV", "ODS":
-		bg = lipgloss.Color("#2b8a67")
+		return lipgloss.Color("#2b8a67")
 	case "PPT", "PPTX", "ODP":
-		bg = lipgloss.Color("#b67532")
+		return lipgloss.Color("#b67532")
 	case "ZIP", "RAR", "7Z", "TAR", "GZ":
-		bg = lipgloss.Color("#6f52a8")
+		return lipgloss.Color("#6f52a8")
 	case "MP4", "MOV", "MKV", "WEBM", "AVI":
-		bg = lipgloss.Color("#524ca8")
+		return lipgloss.Color("#524ca8")
 	}
-	return lipgloss.NewStyle().Foreground(cBright).Background(bg).Bold(true)
+	return cBadge
 }
 
-// audioLine merender pesan suara (voice note) atau file audio dengan tombol putar, gelombang, dan durasi berwarna.
+func docBadge(ext string) lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(cBright).Background(docColor(ext)).Bold(true)
+}
+
+// audioLine merender pesan suara (voice note) atau file audio dengan tombol putar/henti, gelombang, dan durasi.
 func (m *model) audioLine(p *pic, state string, dim lipgloss.Style, limit int) string {
-	playIcon := mine.Render("▶")
+	playing := state != ""
+	btn := mine.Render("▶")
+	iconColor := accent2
+	if playing {
+		btn = green.Render("■")
+		iconColor = green
+	}
 	dur := ""
 	if p.Secs > 0 {
 		dur = fmt.Sprintf("%d:%02d", p.Secs/60, p.Secs%60)
 	}
-	if state != "" {
-		return playIcon + " " + bold.Render(audioLabel(p)) + "  " + dim.Render(state)
-	}
 	if p.Voice {
-		wave := waveBars(p.Wave, min(max(limit-20, 8), 22))
+		wave := waveBars(p.Wave, min(max(limit-26, 8), 22))
 		if wave == "" {
 			wave = strings.Repeat("─", 10)
 		}
-		parts := []string{playIcon, bold.Render("Pesan suara"), accent2.Render(wave)}
+		parts := []string{btn, bold.Render("Pesan suara"), iconColor.Render(wave)}
 		if dur != "" {
 			parts = append(parts, dim.Render(dur))
+		}
+		if playing {
+			parts = append(parts, green.Render(state))
 		}
 		return strings.Join(parts, "  ")
 	}
@@ -245,18 +256,14 @@ func (m *model) audioLine(p *pic, state string, dim lipgloss.Style, limit int) s
 	if p.Size > 0 {
 		meta = append(meta, formatSize(p.Size))
 	}
-	line := playIcon + " " + accent2.Render(m.glyph("\uf001", "♪")) + " " + bold.Render("Audio")
+	if playing {
+		meta = append(meta, state)
+	}
+	line := btn + "  " + iconColor.Render(m.glyph("\uf001", "♪")) + " " + bold.Render("Audio")
 	if len(meta) > 0 {
-		line += "  " + dim.Render(strings.Join(meta, " • "))
+		line += "  " + dim.Render(strings.Join(meta, " · "))
 	}
 	return line
-}
-
-func audioLabel(p *pic) string {
-	if p.Voice {
-		return "Pesan suara"
-	}
-	return "Audio"
 }
 
 func formatSize(n int64) string {
@@ -268,20 +275,31 @@ func formatSize(n int64) string {
 
 var bars = []rune("▁▂▃▄▅▆▇█")
 
-// waveBars menggambar gelombang pesan suara ke lebar paling banyak width huruf.
+// waveBars menggambar gelombang pesan suara ke lebar paling banyak width huruf dengan normalisasi puncak agar tidak rata.
 func waveBars(wave []byte, width int) string {
 	if len(wave) == 0 || width < 1 {
 		return ""
 	}
 	n := min(len(wave), width)
-	var b strings.Builder
+	peaks := make([]uint8, n)
+	lo, hi := uint8(255), uint8(0)
 	for i := range n {
 		start, end := i*len(wave)/n, max(i*len(wave)/n+1, (i+1)*len(wave)/n)
-		peak := uint8(0)
+		var peak uint8
 		for _, v := range wave[start:end] {
 			peak = max(peak, v)
 		}
-		idx := min(int(peak)*len(bars)/101, len(bars)-1)
+		peaks[i] = peak
+		lo, hi = min(lo, peak), max(hi, peak)
+	}
+	var b strings.Builder
+	for _, peak := range peaks {
+		idx := 1
+		if hi > lo {
+			idx = int(peak-lo) * (len(bars) - 1) / int(hi-lo)
+		} else if hi > 0 {
+			idx = min(int(hi)*len(bars)/101, len(bars)-1)
+		}
 		b.WriteRune(bars[idx])
 	}
 	return b.String()

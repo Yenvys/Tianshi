@@ -323,4 +323,51 @@ func TestWallpaperDiSampingMedia(t *testing.T) {
 	if !strings.ContainsFunc(ansi.Cut(ansi.Strip(outTS), 30, w), func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
 		t.Fatalf("wallpaper hilang di baris jam stiker: %q", ansi.Cut(ansi.Strip(outTS), 30, w))
 	}
+
+	// Pesan yang sedang dipilih (m.sel) tetap menampilkan wallpaper di luar gelembungnya.
+	f := start(t, 120, 40)
+	f.save(store.Message{Chat: budi, Sender: budi, ID: "SEL1", Kind: "audio"})
+	for i := range 6 {
+		f.save(store.Message{Chat: budi, Sender: budi, ID: fmt.Sprintf("TAIL%d", i), TS: time.Now().Unix() + int64(i+1), Kind: "text", Text: "bawah"})
+	}
+	f.Media = func(_, id string) (store.Media, error) {
+		return store.Media{Secs: 272, Size: 9_100_000}, nil
+	}
+	f.click("Budi", tea.MouseLeft)
+	f.sel = "SEL1"
+	pane := f.viewContent()
+	wall = wallpaper(f.paneW(), f.bodyH())
+	checked := false
+	for y := range f.bodyH() {
+		at := f.top + y
+		if at < len(f.lines) && f.lines[at].msg >= 0 && f.msgs[f.lines[at].msg].ID == "SEL1" {
+			row := ansi.Strip(pane[y+1+f.pinH()])
+			if strings.Contains(row, "Audio") {
+				checked = true
+				wrow := ansi.Strip(wall[y])
+				if !strings.ContainsFunc(ansi.Cut(wrow, f.lines[at].right+3, f.paneW()), func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+					t.Fatalf("baris uji y=%d tidak punya titik wallpaper di kanan: %q", y, wrow)
+				}
+				if !strings.ContainsFunc(row, func(r rune) bool { return r >= 0x2800 && r <= 0x28ff }) {
+					t.Fatalf("wallpaper hilang pada pesan audio yang dipilih: %q", row)
+				}
+			}
+		}
+	}
+	if !checked {
+		t.Fatal("baris SEL1 Audio tidak ditemukan")
+	}
+
+	// waveBars menormalisasi puncak agar tetap kontras walau semua sampel tinggi.
+	wave := waveBars([]byte{60, 70, 80, 95, 65}, 5)
+	if !strings.ContainsRune(wave, '▁') || !strings.ContainsRune(wave, '█') {
+		t.Fatalf("gelombang kurang kontras: %q", wave)
+	}
+	// Saat audio diputar, ikon, durasi, dan ukuran tetap tampil.
+	line := ansi.Strip(f.audioLine(&pic{Media: store.Media{Secs: 272, Size: 9_100_000}}, "diputar", faint, 60))
+	for _, want := range []string{"■", "Audio", "diputar", "4:32", "9,1 MB"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("audioLine diputar kurang %q: %q", want, line)
+		}
+	}
 }

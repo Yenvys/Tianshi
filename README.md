@@ -212,6 +212,28 @@ Delta CPU `t+20s..23s` pada kedua mode adalah **0 ms** (`ffmpeg`/`ffplay`: 0).
 | `17:06` | #9 | 15,64 MB | 38,03 MB | 61,66 MB | 0,938 s | 0 ms |
 | `17:11` | #10 | 16,05 MB | 38,48 MB | 62,15 MB | 1,203 s | 0 ms |
 
+### Log pemantauan berkala `wa.exe` FULL (build `dab6b18`, 1 jam)
+
+Diukur 1 Januari 2027 (`"C:\Users\alfar\Documents\code\whatsli\bin\wa.exe"`, akun asli, 12 putaran tiap 5 menit, tanpa `ffmpeg`/`ffplay` yang tertinggal):
+
+| Waktu | Cek | PID | Private WS | Working Set | Private Bytes | CPU Total | Delta CPU (3 dtk) | Catatan |
+|---|---|---|---|---|---|---|---|---|
+| `19:31` | #0 | `10908` | 23,87 MB | 45,86 MB | 69,21 MB | 4,609 s | 0 ms | idle |
+| `19:31` | #1 | `10908` | 23,87 MB | 45,86 MB | 69,21 MB | 4,609 s | 0 ms | idle |
+| `19:36` | #2 | `10908` | 37,94 MB | 62,50 MB | 83,14 MB | 10,328 s | 312,5 ms | aktif |
+| `19:41` | #3 | `14728` | 21,68 MB | 43,19 MB | 66,82 MB | 1,734 s | 0 ms | idle (sesi baru) |
+| `19:46` | #4 | `14728` | 30,75 MB | 52,73 MB | 76,24 MB | 11,734 s | 0 ms | idle usai aktif |
+| `19:51` | #5 | `14728` | 31,25 MB | 53,36 MB | 76,73 MB | 14,250 s | 31,2 ms | aktivitas ringan |
+| `19:56` | #6 | `14728` | 31,46 MB | 53,61 MB | 76,92 MB | 16,984 s | 0 ms | idle |
+| `20:01` | #7 | `14728` | 31,16 MB | 53,32 MB | 76,43 MB | 18,156 s | 46,9 ms | aktivitas ringan |
+| `20:06` | #8 | `14728` | 30,51 MB | 52,68 MB | 75,80 MB | 18,953 s | 0 ms | idle |
+| `20:11` | #9 | `14728` | 30,07 MB | 52,25 MB | 75,26 MB | 20,359 s | 0 ms | idle |
+| `20:16` | #10 | `14728` | 30,26 MB | 52,44 MB | 75,48 MB | 20,516 s | 0 ms | idle |
+| `20:21` | #11 | `14728` | 43,47 MB | 68,05 MB | 88,72 MB | 23,438 s | 937,5 ms | aktif berat |
+| `20:26` | #12 | `14728` | 43,13 MB | 68,00 MB | 88,37 MB | 32,094 s | 109,4 ms | aktif |
+
+> Catatan: pada mode FULL, puncak saat aktif berat berada di **37,9–43,5 MB**, lalu mendatar/turun ke **30,1–31,5 MB** saat diam dengan CPU **0 ms / 3 dtk**. Untuk pemakaian paling hemat, gunakan `--lite`.
+
 ### Sampel saat dipakai aktif (1 Januari 2027)
 
 | Mode | PID | Waktu | Private WS | Working Set | Private Bytes | CPU Total | Delta CPU (3 dtk) |
